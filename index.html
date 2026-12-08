@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pokémon Red Multiplayer Overworld</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b0e1f;--panel:#171c3b;--line:#37408a;--fg:#eef1ff;--dim:#8f9bc9;--acc:#ffcb05;--red:#ee3b4a;--blue:#4a7bff;--green:#4ade80;--ink:#10142b;--pix:"Press Start 2P","Courier New",monospace}
+*{box-sizing:border-box}
+html{background:var(--bg)}
+body{margin:0;min-height:100vh;color:var(--fg);font:13px/1.45 "Courier New",ui-monospace,monospace;padding:20px 14px 40px;
+background:radial-gradient(900px 500px at 12% -10%,#2a2f6e66,transparent 60%),radial-gradient(800px 500px at 100% 0,#7a1f4a55,transparent 55%),repeating-linear-gradient(0deg,#ffffff07 0 1px,transparent 1px 4px),var(--bg)}
+#app{max-width:1060px;margin:0 auto}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+.logo{display:flex;align-items:center;gap:14px}
+.ball{width:40px;height:40px;border-radius:50%;border:4px solid var(--ink);position:relative;flex:none;background:linear-gradient(var(--red) 0 44%,var(--ink) 44% 56%,#fff 56%);box-shadow:0 0 0 3px #ffffff22,0 0 20px #ee3b4a77}
+.ball::after{content:"";position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#fff;border:3px solid var(--ink)}
+h1{font:16px var(--pix);margin:0;color:var(--acc);text-shadow:3px 3px 0 #000b;letter-spacing:1px}
+.logo p{margin:6px 0 0;color:var(--dim);font-size:12px}
+.link{font:9px var(--pix);display:flex;align-items:center;gap:9px;background:var(--panel);border:3px solid var(--line);padding:9px 12px;border-radius:6px;box-shadow:4px 4px 0 #000a}
+#led{width:11px;height:11px;border-radius:50%;background:#5b5f7a;box-shadow:inset 0 0 0 2px #0006}
+#led.on{background:var(--green);box-shadow:0 0 10px var(--green)}
+main{display:grid;grid-template-columns:minmax(0,688px) minmax(290px,1fr);gap:24px;align-items:start}
+@media(max-width:1020px){main{grid-template-columns:minmax(0,1fr)}}
+
+.console{background:linear-gradient(160deg,#dedacd,#b7b3a6);border-radius:14px 14px 56px 14px;padding:20px 20px 22px;box-shadow:inset 0 0 0 3px #f3f0e7,0 0 0 4px var(--ink),9px 9px 0 4px #000a}
+.bezel{background:#343a63;border-radius:10px 10px 40px 10px;padding:12px 18px 14px;box-shadow:inset 0 0 0 3px #1f2447}
+.bezTop{display:flex;justify-content:space-between;font:7px var(--pix);color:#9aa3d6;margin-bottom:9px;letter-spacing:1px}
+.bezTop i{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--red);box-shadow:0 0 7px var(--red);margin-right:7px}
+#stage{position:relative;width:640px;max-width:100%;aspect-ratio:10/9;background:#000;border:4px solid #0a0c1c;border-radius:4px;margin:0 auto;box-shadow:0 0 0 2px #00000055}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
+#overlayCanvas{pointer-events:none}
+.bezBot{font:8px var(--pix);color:#c9cdf0;text-align:center;margin-top:11px;letter-spacing:3px}
+.keys{display:flex;flex-wrap:wrap;gap:10px 16px;margin-top:18px;justify-content:center;color:#2b2e44;font-size:12px}
+kbd{font:8px var(--pix);background:#f6f3ea;color:var(--ink);padding:5px 7px;border-radius:5px;border:2px solid var(--ink);box-shadow:0 3px 0 #8d897c;margin-right:3px}
+
+#status{position:relative;margin-top:20px;background:#f8f8f0;color:var(--ink);font-weight:bold;border:4px solid var(--ink);border-radius:8px;padding:11px 34px 11px 14px;box-shadow:0 0 0 3px #f8f8f0,0 0 0 6px var(--ink),6px 6px 0 6px #000a}
+#status::after{content:"▼";position:absolute;right:12px;bottom:8px;font-size:11px;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+.readout{margin-top:22px;background:#080b1a;border:2px solid var(--line);border-radius:6px;padding:9px 11px;font-size:11px;word-break:break-word;box-shadow:inset 0 0 18px #0008}
+.readout #ramInfo{color:#7ee0a5}.readout #netInfo{color:#8fb4ff;margin-top:4px}
+
+.side{display:grid;gap:20px}
+.card{background:var(--panel);border:3px solid var(--line);border-radius:10px;box-shadow:6px 6px 0 #000a;overflow:hidden}
+.card h2{margin:0;font:9px var(--pix);color:var(--ink);background:linear-gradient(90deg,var(--acc),#ffa51f);padding:10px 12px;letter-spacing:1px;display:flex;justify-content:space-between;align-items:center}
+.card .body{padding:12px;display:grid;gap:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>input{flex:1}
+.field{display:grid;gap:5px;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:1px}
+input[type=text]{background:#0b0e22;color:var(--fg);border:3px solid #2c3470;border-radius:6px;padding:7px 9px;font:inherit;min-width:0;width:100%}
+input[type=text]:focus{outline:0;border-color:var(--acc);box-shadow:0 0 0 3px #ffcb0533}
+button,label.btn{background:var(--acc);color:var(--ink);border:3px solid var(--ink);border-radius:6px;padding:7px 11px;font:700 12px "Courier New",monospace;cursor:pointer;box-shadow:0 4px 0 #a37f00;display:inline-block;transition:filter .1s}
+button:hover,label.btn:hover{filter:brightness(1.1)}
+button:active,label.btn:active{transform:translateY(3px);box-shadow:0 1px 0 #a37f00}
+.blue{background:var(--blue);color:#fff;box-shadow:0 4px 0 #2748a8}.blue:active{box-shadow:0 1px 0 #2748a8}
+.red{background:var(--red);color:#fff;box-shadow:0 4px 0 #a01f2b}.red:active{box-shadow:0 1px 0 #a01f2b}
+[hidden]{display:none!important}
+#colorInput{width:100%;height:34px;padding:2px;background:#0b0e22;border:3px solid #2c3470;border-radius:6px;cursor:pointer}
+.badges,.party{display:flex;gap:7px;flex-wrap:wrap}
+.bdg{width:28px;height:28px;border-radius:50%;border:3px solid #2c3470;background:#0b0e22;color:#4b5584;font:8px var(--pix);display:grid;place-items:center}
+.bdg.on{background:var(--c);border-color:var(--ink);color:var(--ink);box-shadow:0 0 8px var(--c)}
+.slot{width:44px;height:40px;border:3px solid #2c3470;border-radius:6px;background:#0b0e22;display:grid;place-items:center;font:8px var(--pix);color:#4b5584}
+.slot.on{border-color:var(--red);color:#fff;background:linear-gradient(#ee3b4a44,#0b0e22)}
+.pid{background:#0b0e22;border:3px dashed #2c3470;border-radius:6px;padding:7px 9px;color:var(--acc);font-size:12px;word-break:break-all}
+#players{list-style:none;margin:0;padding:0;max-height:140px;overflow:auto}
+#players li{display:flex;justify-content:space-between;gap:8px;padding:5px 4px;border-bottom:1px dashed #2c3470;font-size:12px}
+#players li::before{content:"";width:8px;height:8px;background:var(--blue);margin:5px 6px 0 0;flex:none}
+#players li span:first-of-type{flex:1}#players small{display:block;color:var(--dim)}#players li span:last-child{color:var(--dim)}
+#players .me,#players .me span:first-of-type{color:var(--acc)}#players .me::before{background:var(--acc)}
+#chatLog{height:210px;overflow-y:auto;background:#080b1a;border:3px solid #2c3470;border-radius:6px;padding:6px 8px;font-size:13px;word-break:break-word;background-image:repeating-linear-gradient(0deg,#ffffff05 0 1px,transparent 1px 3px)}
+#chatLog div{margin:3px 0}
+#chatLog .t{color:#5a6a85;margin-right:6px;font-size:11px}
+#chatLog .n{font-weight:bold;margin-right:6px;text-shadow:0 0 3px #fff8}
+#chatLog .sys{color:var(--dim);font-style:italic}
+*::-webkit-scrollbar{width:9px}*::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px}*::-webkit-scrollbar-track{background:#0000}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="logo"><span class="ball"></span><div><h1>KANTO LINK</h1><p>Pokémon Red · Multiplayer Overworld</p></div></div>
+    <div class="link"><span id="led"></span><span id="ledText">OFFLINE</span></div>
+  </header>
+
+  <main>
+    <section>
+      <div class="console">
+        <div class="bezel">
+          <div class="bezTop"><span><i></i>POWER</span><span>DOT MATRIX · LINK PLAY</span></div>
+          <div id="stage">
+            <canvas id="gbCanvas" width="160" height="144"></canvas>
+            <canvas id="overlayCanvas" width="640" height="576"></canvas>
+          </div>
+          <div class="bezBot">STEREO SOUND</div>
+        </div>
+        <div class="keys">
+          <span><kbd>←↑↓→</kbd><kbd>WASD</kbd> Move</span><span><kbd>Z</kbd> A</span><span><kbd>X</kbd> B</span>
+          <span><kbd>Space</kbd> Start</span><span><kbd>Shift</kbd> Select</span><span><kbd>Enter</kbd> Chat</span><span><kbd>Tab</kbd> Hold: 3× speed</span>
+        </div>
+      </div>
+      <div id="status">Load your own Pokémon Red (US) ROM to begin.</div>
+      <div class="readout"><div id="ramInfo">RAM: waiting for ROM…</div><div id="netInfo">net: …</div></div>
+    </section>
+
+    <aside class="side">
+      <div class="card"><h2>TRAINER</h2><div class="body">
+        <label class="field">Name<input type="text" id="nameInput" maxlength="12"></label>
+        <label class="field">Trainer colour<input type="color" id="colorInput"></label>
+        <div class="row">
+          <label class="btn blue">Load ROM (.gb/.gbc)<input type="file" id="romInput" accept=".gb,.gbc" hidden></label>
+          <button id="clearBtn" class="red" hidden title="Remove the cached ROM from this browser (your save is kept)">Clear ROM</button>
+          <button id="muteBtn">🔊 Sound: On</button>
+        </div>
+        <div class="row">
+          <button id="expBtn" title="Name, colour, ROM name + battery save">⬇ Export .redm</button>
+          <label class="btn">⬆ Import .redm<input type="file" id="impInput" accept=".redm" hidden></label>
+        </div>
+      </div></div>
+
+      <div class="card"><h2>TRAINER CARD</h2><div class="body"><div class="badges" id="badges"></div><div class="party" id="party"></div></div></div>
+
+      <div class="card"><h2>ROOM</h2><div class="body">
+        <div class="field">Your Room ID<div class="pid" id="pid">connecting…</div></div>
+        <div class="row"><button id="copyBtn">Copy Invite Link</button>
+          <button id="ghostBtn" class="red" title="Spawns a second PeerJS peer in this tab that joins your room like a real player">👻 Summon Ghost</button></div>
+        <div class="row"><input type="text" id="joinInput" placeholder="Friend's Peer ID"><button id="joinBtn" class="blue">Join Room</button></div>
+      </div></div>
+
+      <div class="card"><h2>ONLINE <span>(<span id="count">1</span>)</span></h2><div class="body"><ul id="players"></ul></div></div>
+
+      <div class="card"><h2>CHAT</h2><div class="body">
+        <div id="chatLog" aria-live="polite"></div>
+        <div class="row"><input type="text" id="chatInput" maxlength="100" placeholder="Enter to focus · Enter sends · Esc cancels"><button id="sendBtn">Send</button></div>
+      </div></div>
+    </aside>
+  </main>
+</div>
+
+<script type="module">
+import { WasmBoy } from "https://esm.sh/wasmboy@0.7.1";
+import Peer from "https://esm.sh/peerjs@1.5.4";
+
+/* ---------- helpers ---------- */
+const $ = id => document.getElementById(id);
+const gbCanvas = $('gbCanvas'), ov = $('overlayCanvas'), octx = ov.getContext('2d');
+const setStatus = s => $('status').textContent = s;
+const MAPS = {0:'Pallet Town',1:'Viridian City',2:'Pewter City',3:'Cerulean City',4:'Lavender Town',5:'Vermilion City',6:'Celadon City',7:'Fuchsia City',8:'Cinnabar Island',9:'Indigo Plateau',10:'Saffron City',
+37:"Red's House 1F",38:"Red's House 2F",39:"Blue's House",40:"Oak's Lab",41:'Viridian Pokémon Center',42:'Viridian Mart',43:'Viridian School',44:'Viridian House',45:'Viridian Gym',46:"Diglett's Cave (Rt 2)",47:'Viridian Forest N Gate',48:'Route 2 Trade House',49:'Route 2 Gate',50:'Viridian Forest S Gate',51:'Viridian Forest',
+52:'Pewter Museum 1F',53:'Pewter Museum 2F',54:'Pewter Gym',55:'Pewter House',56:'Pewter Mart',57:'Pewter House',58:'Pewter Pokémon Center',59:'Mt. Moon 1F',60:'Mt. Moon B1F',61:'Mt. Moon B2F',62:'Cerulean House',63:'Cerulean Trade House',64:'Cerulean Pokémon Center',65:'Cerulean Gym',66:'Bike Shop',67:'Cerulean Mart'};
+for (let n = 1; n <= 25; n++) MAPS[11 + n] = 'Route ' + n;
+const mapName = m => MAPS[m] || ('Map 0x' + m.toString(16).toUpperCase());
+const hue = id => { let h = 0; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h % 360; };
+const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, '').slice(0, n);
+const num = v => Number.isFinite(+v) ? +v : 0;
+const FONT = '"Press Start 2P", "Courier New", monospace';
+try { document.fonts && document.fonts.load('10px "Press Start 2P"'); } catch {}
+
+/* ---------- audio mute (route all audio through one master gain) ---------- */
+let muted = false; const gains = [], gmap = new WeakMap();
+const origConnect = AudioNode.prototype.connect;
+AudioNode.prototype.connect = function (dest, ...a) {
+  if (typeof AudioDestinationNode !== 'undefined' && dest instanceof AudioDestinationNode) {
+    let g = gmap.get(this.context);
+    if (!g) { g = this.context.createGain(); origConnect.call(g, dest); gmap.set(this.context, g); gains.push(g); }
+    g.gain.value = muted ? 0 : 1;
+    return origConnect.call(this, g, ...a);
+  }
+  return origConnect.call(this, dest, ...a);
+};
+$('muteBtn').onclick = () => {
+  muted = !muted; gains.forEach(g => g.gain.value = muted ? 0 : 1);
+  $('muteBtn').textContent = muted ? '🔇 Sound: Off' : '🔊 Sound: On';
+};
+
+/* ---------- emulator ---------- */
+let romLoaded = false, ramOk = false, lastCbAt = 0;
+const cfg = {
+  headless: false, isGbcEnabled: false, useGbcWhenAvailable: false, useGbcWhenOptional: false,
+  isAudioEnabled: true, frameSkip: 0,
+  audioBatchProcessing: true, timersBatchProcessing: false, audioAccumulateSamplesPerFrame: 2048,
+  graphicsBatchProcessing: false, graphicsDisableScanlineRendering: false,
+  tileRendering: true, tileCaching: true, gameboyFrameRate: 60,
+  updateGraphicsCallback: () => { lastCbAt = performance.now(); frameTick(); },   // overlay drawn from WasmBoy's frame callback
+  updateAudioCallback: false, saveStateCallback: false
+};
+/* ---- IndexedDB "pokered-store": ROM + battery saves. Stays in this browser. ---- */
+const idbOpen = (db, store) => new Promise((res, rej) => { const q = indexedDB.open(db, 1); q.onupgradeneeded = () => q.result.createObjectStore(store); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+async function kv(mode, fn, dbName = 'pokered-store', store = 'kv') {
+  const db = await idbOpen(dbName, store);
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, mode), r = fn(tx.objectStore(store));
+    tx.oncomplete = () => { db.close(); res(r.result); };                    // resolve only once committed
+    tx.onerror = tx.onabort = () => { db.close(); rej(tx.error); };
+  });
+}
+const kvGet = k => kv('readonly', st => st.get(k)), kvSet = (k, v) => kv('readwrite', st => st.put(v, k)), kvDel = k => kv('readwrite', st => st.delete(k));
+
+let booted = false, romName = '', sramKey = '', lastSram = '';
+const b64 = u8 => { let t = ''; for (let i = 0; i < u8.length; i += 0x8000) t += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(t); };
+const unb64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+// Cartridge header bytes: identifies the game, and is also the key WasmBoy 0.7.1 files cartridge RAM under.
+const headerOf = buf => new Uint8Array(buf.slice(0x134, 0x14F));
+const keyOf = buf => 'sram:' + b64(headerOf(buf));
+
+/* ---- battery save (cartridge RAM) ---- */
+async function liveSram() {
+  if (!romLoaded) return null;
+  const ram = (await WasmBoy._getCartridgeInfo()).RAM;
+  if (!ram) return null;
+  const u8 = new Uint8Array(ram).slice();
+  return u8.some(Boolean) ? u8 : null;                       // never overwrite a save with blank RAM
+}
+async function saveSram() {
+  try {
+    const u8 = await liveSram(); if (!u8) return;
+    const sig = b64(u8); if (sig === lastSram) return;       // unchanged
+    await kvSet(sramKey, u8); lastSram = sig;
+  } catch (err) { console.warn('SRAM save failed', err); }
+}
+setInterval(saveSram, 3000);
+addEventListener('pagehide', saveSram);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveSram(); });
+// WasmBoy has no "set cartridge RAM" call, so seed its own store; loadROM() then restores it before the game runs.
+async function seedSram(buf, sram) {
+  localStorage.removeItem('WASMBOY_UNLOAD_STORAGE');         // WasmBoy's unload snapshot would overwrite the seed
+  const key = headerOf(buf), wb = (mode, fn) => kv(mode, fn, 'wasmboy', 'keyval');
+  const obj = (await wb('readonly', st => st.get(key))) || {};
+  obj.cartridgeRam = sram.slice();
+  await wb('readwrite', st => st.put(obj, key));
+}
+
+async function startRom(buf, name) {
+  booted = true;
+  try {
+    setStatus('Loading ROM…');
+    sramKey = keyOf(buf); romName = name;
+    const imp = await kvGet('import');                       // save waiting from a .redm import
+    if (imp) {
+      if (!imp.romName || imp.romName === name || confirm(`The imported save is for "${imp.romName}". Use it with "${name}"?`)) await kvSet(sramKey, imp.sram);
+      await kvDel('import');
+    }
+    const sram = await kvGet(sramKey);
+    await WasmBoy.config(cfg, gbCanvas);
+    if (sram) await seedSram(buf, sram);
+    await WasmBoy.loadROM(new Uint8Array(buf.slice(0)));
+    WasmBoy.disableDefaultJoypad();                          // must follow loadROM, which re-enables it
+    await WasmBoy.play();
+    romLoaded = true; setStatus('Running: ' + name + (sram ? ' (battery save restored)' : ''));
+  } catch (err) { console.error(err); setStatus('ROM load failed: ' + err.message); }
+}
+// One boot per page: swapping ROMs or saves reloads, so WasmBoy can't write old RAM over the new one.
+async function restart() { await saveSram(); romLoaded = false; location.reload(); }
+
+$('romInput').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const buf = await f.arrayBuffer();
+  try { await kvSet('rom', { name: f.name, buf }); $('clearBtn').hidden = false; }
+  catch (err) { console.warn('could not cache ROM', err); if (booted) return setStatus('Could not cache the ROM. Reload the page, then load it.'); }
+  if (booted) restart(); else startRom(buf, f.name);
+};
+$('clearBtn').onclick = async () => { await kvDel('rom'); $('clearBtn').hidden = true; setStatus('Cached ROM cleared (battery save kept).'); };
+
+/* ---- .redm: { name, color, romName, sramBase64 } (the ROM itself is never included) ---- */
+$('expBtn').onclick = async () => {
+  try {
+    const rom = await kvGet('rom');
+    const key = sramKey || (rom ? keyOf(rom.buf) : '');
+    const sram = (await liveSram()) || (key ? await kvGet(key) : null);
+    const prof = { name: me.name, color: me.color, romName: romName || rom?.name || '', sramBase64: sram ? b64(sram) : '' };
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(prof)], { type: 'application/json' }));
+    a.download = (me.name || 'trainer') + '.redm'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    setStatus(sram ? 'Exported profile + battery save.' : 'Exported profile (no battery save yet: save in-game first).');
+  } catch (err) { setStatus('Export failed: ' + err.message); }
+};
+$('impInput').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const q = JSON.parse(await f.text());
+    const old = q.app === 'redlink';                          // files exported by the previous version
+    if (!old && !('sramBase64' in q)) throw new Error('not a .redm file');
+    const raw = q.sramBase64 || q.state?.wasmboyMemory?.cartridgeRam?.__u8;
+    const sram = raw ? unb64(raw) : null;
+    if (sram && sram.length > 0x20000) throw new Error('save data is too large');
+    if (q.name) { me.name = clean(q.name, 12) || me.name; $('nameInput').value = me.name; store('pk-name', me.name); }
+    if (isColor(q.color)) setColor(q.color); else if (old && q.hue != null) setColor(hslHex(num(q.hue)));
+    if (!sram) return setStatus('Profile imported (file has no battery save).');
+    if (booted && !confirm('Replace the current battery save and restart the game? Your Room ID will change.')) return setStatus('Profile imported; save left unchanged.');
+    await kvSet('import', { romName: q.romName || '', sram });
+    if (booted) return restart();
+    const rom = await kvGet('rom');
+    if (rom) startRom(rom.buf, rom.name); else setStatus('Imported. The save applies when you load the ROM.');
+  } catch (err) { setStatus('Import failed: ' + err.message); }
+};
+
+/* ---------- keyboard → joypad ---------- */
+const KEYMAP = { ArrowUp:'UP', KeyW:'UP', ArrowDown:'DOWN', KeyS:'DOWN', ArrowLeft:'LEFT', KeyA:'LEFT', ArrowRight:'RIGHT', KeyD:'RIGHT',
+  KeyZ:'A', KeyX:'B', Space:'START', ShiftLeft:'SELECT', ShiftRight:'SELECT' };
+const pad = { UP:false, RIGHT:false, DOWN:false, LEFT:false, A:false, B:false, SELECT:false, START:false };
+const pushPad = () => { if (romLoaded) try { WasmBoy.setJoypadState({ ...pad }); } catch {} };
+const chatInput = $('chatInput');
+const typing = () => document.activeElement && document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'text';
+// Hold Tab: 3x speed (180 fps). WasmBoy only reads frameSkip / gameboyFrameRate at loadROM, so use its live setSpeed().
+let fast = false;
+function setFast(on) { if (fast === on || !romLoaded) return; fast = on; WasmBoy.setSpeed(on ? 3 : 1); }
+const releaseAll = () => { for (const k in pad) pad[k] = false; pushPad(); setFast(false); };
+addEventListener('keydown', e => {
+  if (typing()) return;                       // typing in any text box: nothing reaches the emulator
+  if (e.code === 'Tab' && romLoaded) { e.preventDefault(); setFast(true); return; }
+  if (e.code === 'Enter') { e.preventDefault(); releaseAll(); chatInput.focus(); return; }
+  const k = KEYMAP[e.code]; if (!k) return;
+  e.preventDefault(); if (!pad[k]) { pad[k] = true; pushPad(); }
+});
+addEventListener('keyup', e => {
+  if (e.code === 'Tab') return setFast(false);
+  const k = KEYMAP[e.code]; if (!k) return;
+  if (typing()) { return; }
+  e.preventDefault(); pad[k] = false; pushPad();
+});
+addEventListener('blur', releaseAll);
+document.querySelectorAll('input[type=text]').forEach(i => {
+  i.addEventListener('keydown', e => e.stopPropagation());
+  i.addEventListener('keyup', e => e.stopPropagation());
+  i.addEventListener('focus', releaseAll);
+});
+
+/* ---------- RAM hooks ---------- */
+let ramFails = 0, wramBase = null, wramLoc = null, lastScan = 0, lastHow = '';
+const ramInfo = $('ramInfo');
+// Pokémon Red (US) signature: player name at 0xD158 (charset bytes >=0x80, ended by 0x50),
+// options byte 0xD355 (text speed 1/3/5), map <=0xF7, X/Y < 64.
+const nameOk = (m, b) => {
+  let i = 0;
+  while (i < 11 && m[b + 0xD158 + i] !== 0x50) { if (m[b + 0xD158 + i] < 0x80) return false; i++; }
+  return i >= 1 && i <= 10;
+};
+function scanBase(m) {
+  const last = m.length - 0xE000;
+  for (let b = 0; b <= last; b++) {
+    if (m[b + 0xD158] < 0x80 || m[b + 0xD35E] > 0xF7 || m[b + 0xD361] >= 64 || m[b + 0xD362] >= 64) continue;
+    const o = m[b + 0xD355] & 7; if (o !== 1 && o !== 3 && o !== 5) continue;
+    if (nameOk(m, b)) return b;
+  }
+  return -1;
+}
+async function readRam() {
+  const W = WasmBoy;
+  // 1) Worker-backed read of Game Boy work RAM (0xC000-0xDFFF). WasmBoy runs the core in a Web Worker, so we ask
+  //    it for the WRAM location once, then fetch just that 8KB slice (cheap; never pauses the core).
+  if (W._getWasmMemorySection) {
+    const num_ = v => { const n = (v && typeof v === 'object') ? (v.response ?? v.result ?? v.value) : v; return Number.isFinite(+n) ? +n : null; };
+    try {
+      if (wramLoc === null && W._getWasmConstant) wramLoc = num_(await W._getWasmConstant('WORK_RAM_LOCATION'));
+      if (wramLoc === null && W._runWasmExport) wramLoc = num_(await W._runWasmExport('getWasmBoyOffsetFromGameBoyOffset', [0xC000]));
+      if (wramLoc !== null) {
+        const sec = await W._getWasmMemorySection(wramLoc, wramLoc + 0x2000);
+        if (sec && sec.length >= 0x2000) return { get: a => sec[a - 0xC000], how: 'WRAM@0x' + wramLoc.toString(16) };
+      }
+    } catch (e) { console.warn('WRAM section read failed', e); }
+  }
+  // 2) Linear emulator memory + one-time auto-detection of wramBase (where GB 0x0000 lives)
+  let mem = null;
+  try { if (W._getMemory) mem = await W._getMemory(); } catch {}
+  if (!mem || !mem.length) mem = W.wasmInstance && W.wasmInstance.exports && W.wasmInstance.exports.memory && W.wasmInstance.exports.memory.buffer;
+  if (mem instanceof ArrayBuffer) mem = new Uint8Array(mem);
+  if (!mem || !mem.length) {
+    const names = [...new Set([...Object.getOwnPropertyNames(W), ...Object.getOwnPropertyNames(Object.getPrototypeOf(W) || {})])]
+      .filter(k => /^_|memory|state|wasm/i.test(k)).join(', ');
+    if (!readRam.logged) { readRam.logged = true; console.log('WasmBoy methods:', names); }
+    throw new Error('no memory accessor. WasmBoy exposes: ' + names + (wramLoc === null ? ' (WRAM location unknown)' : ''));
+  }
+  if (wramBase !== null && (wramBase + 0xE000 > mem.length || !nameOk(mem, wramBase))) wramBase = null;  // stale
+  if (wramBase === null) {
+    const now = performance.now(); if (now - lastScan < 1000) return null;   // rescan at most 1/s
+    lastScan = now; const b = scanBase(mem);
+    if (b < 0) return null;                                                   // game not started yet
+    wramBase = b; console.log('wramBase detected: 0x' + b.toString(16));
+  }
+  const base = wramBase;
+  return { get: a => mem[base + a], how: 'wramBase 0x' + base.toString(16) };
+}
+
+/* ---------- multiplayer state ---------- */
+const me = { id:'', name:'', map:0, x:0, y:0, dir:0, inBattle:0, chat:'', chatExpires:0, cid:0, color:'', badges:0, pc:0, lv:[] };
+const remotes = new Map();     // id -> {pkt..., rx, ry, lastSeen, chatUntil}
+const lastSeq = new Map();     // origin id -> highest seq seen (dedupe)
+const conns = new Map();       // peer id -> DataConnection
+let seq = 0, lastSent = '', lastSentAt = 0;
+
+$('nameInput').value = (() => { try { return localStorage.getItem('pk-name'); } catch {} })() || 'Red' + Math.floor(Math.random() * 900 + 100);
+me.name = $('nameInput').value;
+const isColor = c => /^#[0-9a-f]{6}$/i.test(c);
+const hslHex = h => '#' + [0, 8, 4].map(n => { const k = (n + h / 30) % 12; return Math.round(255 * (.55 - .315 * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0'); }).join('');
+const store = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+const stored = k => { try { return localStorage.getItem(k); } catch { return null; } };
+function setColor(c) { me.color = c.toLowerCase(); $('colorInput').value = me.color; store('pk-color', me.color); }
+setColor(isColor(stored('pk-color')) ? stored('pk-color') : hslHex(+(stored('pk-hue') ?? Math.floor(Math.random() * 360))));
+$('colorInput').oninput = e => setColor(e.target.value);
+$('nameInput').oninput = e => { me.name = clean(e.target.value, 12) || 'Trainer'; try { localStorage.setItem('pk-name', me.name); } catch {} };
+
+function packet() {
+  return { id:me.id, name:me.name, map:me.map, x:me.x, y:me.y, dir:me.dir, inBattle:me.inBattle, chat:me.chat, chatExpires:me.chatExpires, cid:me.cid, color:me.color, b:me.badges, pc:me.pc, seq:++seq, ts:Date.now() };
+}
+function sendAll(pkt, except) {
+  for (const [id, c] of conns) if (id !== except && c.open) try { c.send(pkt); } catch {}
+}
+function broadcast(force) {
+  if (!me.id) return;
+  const now = performance.now();
+  if (me.chat && Date.now() > me.chatExpires) { me.chat = ''; force = true; }
+  const key = [me.name, me.map, me.x, me.y, me.dir, me.inBattle, me.chat, me.color, me.badges, me.pc].join('|');
+  if (force || key !== lastSent || now - lastSentAt >= 2000) {
+    lastSent = key; lastSentAt = now; sendAll(packet());
+  }
+}
+
+function receive(pkt, fromConn) {
+  if (!pkt || typeof pkt !== 'object' || !pkt.id || pkt.id === me.id) return;
+  const s = num(pkt.seq);
+  if (s <= (lastSeq.get(pkt.id) ?? -1)) return;            // duplicate / stale
+  lastSeq.set(pkt.id, s); dead.delete(pkt.id);   // a packet means that peer is alive
+  sendAll(pkt, fromConn.peer);                              // relay to everyone else
+  const clean_ = { id:String(pkt.id).slice(0, 64), name:clean(pkt.name, 12) || 'Trainer', map:num(pkt.map), x:num(pkt.x), y:num(pkt.y),
+    dir:num(pkt.dir), inBattle:num(pkt.inBattle), chat:clean(pkt.chat, 100), chatExpires:num(pkt.chatExpires), cid:num(pkt.cid), color:isColor(pkt.color) ? pkt.color : hslHex(hue(pkt.id)), b:num(pkt.b), pc:num(pkt.pc), seq:s, ts:num(pkt.ts) };
+  let r = remotes.get(clean_.id);
+  if (!r) { r = { rx:clean_.x, ry:clean_.y }; remotes.set(clean_.id, r); addSys(clean_.name + ' joined'); }
+  if (r.map !== clean_.map) { r.rx = clean_.x; r.ry = clean_.y; }
+  const rem = clean_.chat ? Math.max(0, Math.min(5000, clean_.chatExpires - clean_.ts)) : 0;
+  if (clean_.chat && clean_.cid !== r.cid) {                 // a new message (heartbeats repeat the same cid)
+    r.chatUntil = performance.now() + (rem || 5000);
+    addChat(clean_.name, clean_.chat, clean_.color);
+  }
+  Object.assign(r, clean_, { lastSeen: performance.now(), raw: pkt });
+}
+
+/* ---------- PeerJS ---------- */
+const peer = new Peer();
+function wire(c) {
+  c.on('open', () => {
+    conns.set(c.peer, c);
+    c.send(packet());                                       // introduce myself
+    for (const r of remotes.values()) if (r.raw) try { c.send(r.raw); } catch {}  // and share known players
+    setStatus('Connected to ' + conns.size + ' peer(s).');
+  });
+  c.on('data', d => receive(d, c));
+  const drop = () => {
+    if (conns.get(c.peer) === c) conns.delete(c.peer);
+    dead.set(c.peer, performance.now());                       // excluded from host election until it talks again
+    const r = remotes.get(c.peer); if (r) { remotes.delete(c.peer); addSys((r.name || 'A player') + ' disconnected'); }
+  };
+  c.on('close', drop); c.on('error', drop);
+}
+let wantJoin = ''; const pending = new Map(), dead = new Map();
+function join(id) {
+  id = id.trim(); if (!id || id === me.id || conns.has(id)) return;
+  const now = performance.now(); if (now - (pending.get(id) ?? -1e9) < 4000) return; pending.set(id, now);
+  wire(peer.connect(id, { reliable:true }));
+}
+peer.on('open', id => {
+  me.id = id; $('pid').textContent = id;
+  const h = location.hash.slice(1); if (h) { wantJoin = h; join(h); }
+});
+peer.on('connection', wire);
+peer.on('error', e => {
+  setStatus('PeerJS: ' + e.type);
+  if (e.type === 'peer-unavailable') { const m = /peer\s+(\S+)/.exec(e.message || ''); if (m) { dead.set(m[1], performance.now()); remotes.delete(m[1]); } }
+});
+peer.on('disconnected', () => { try { peer.reconnect(); } catch {} });   // lost the signalling server: re-register under the same ID
+
+/* Host migration: everyone knows the roster (relayed packets). Host = lowest live Peer ID. If I lose all links,
+   the lowest ID waits for the others and everyone else reconnects to it, so the lobby survives a host crash. */
+const roster = () => [me.id, ...remotes.keys()].filter(id => id === me.id || !dead.has(id)).sort();
+setInterval(() => {
+  if (!me.id) return;
+  const now = performance.now(); for (const [k, t] of dead) if (now - t > 30000) dead.delete(k);
+  if ([...conns.values()].some(c => c.open)) return;                       // still linked to someone
+  const others = roster().filter(i => i !== me.id);
+  if (!others.length) { if (wantJoin) join(wantJoin); return; }            // nobody known: keep retrying the invite
+  if (roster()[0] !== me.id) { setStatus('Host lost: reconnecting via ' + others[0].slice(0, 6) + '…'); join(others[0]); }
+  else setStatus('You are the new host. Waiting for players to reconnect…');
+}, 2000);
+$('copyBtn').onclick = async () => {
+  const url = location.origin + location.pathname + '#' + me.id;
+  try { await navigator.clipboard.writeText(url); setStatus('Invite link copied!'); } catch { prompt('Copy invite link:', url); }
+};
+$('joinBtn').onclick = () => join($('joinInput').value);
+
+/* ---------- ghost / dummy player (test) ----------
+   A genuine second PeerJS Peer created in this tab. It connects to our peer ID over a real
+   WebRTC data channel and sends the same packets as any player, so signalling, relaying,
+   dedupe, timeouts, the overlay and the chat bubble are all exercised end to end. */
+let ghost = null;
+const RING = (() => {                       // 16-tile loop, 2 tiles away from the local player
+  const r = [];
+  for (let x = -2; x <= 2; x++) r.push([x, -2]);
+  for (let y = -1; y <= 2; y++) r.push([2, y]);
+  for (let x = 1; x >= -2; x--) r.push([x, 2]);
+  for (let y = 1; y >= -1; y--) r.push([-2, y]);
+  return r;
+})();
+function banishGhost() {
+  if (!ghost) return;
+  clearInterval(ghost.timer);
+  try { ghost.peer.destroy(); } catch {}
+  remotes.delete(ghost.id); lastSeq.delete(ghost.id);
+  ghost = null; $('ghostBtn').textContent = '👻 Summon Ghost'; setStatus('Ghost banished.');
+}
+function ghostTick(g) {
+  if (!g.conn || !g.conn.open) return;
+  g.ticks++;
+  if (g.ticks % 4 === 0) { g.prev = RING[g.step]; g.step = (g.step + 1) % RING.length; }   // one tile / 400ms
+  const [dx, dy] = RING[g.step], [px, py] = g.prev || RING[g.step];
+  if (dx > px) g.dir = 12; else if (dx < px) g.dir = 8; else if (dy > py) g.dir = 0; else if (dy < py) g.dir = 4;
+  if (g.ticks % 80 === 0) { g.chat = 'Boo!'; g.chatExpires = Date.now() + 5000; g.cid = (g.cid || 0) + 1; }   // chat every 8s
+  if (g.chat && Date.now() > g.chatExpires) g.chat = '';
+  const st = { id:g.id, name:'Ghost', map:me.map, x:me.x + dx, y:me.y + dy, dir:g.dir || 0,
+    inBattle:(g.ticks % 300) < 30 ? 1 : 0, chat:g.chat || '', chatExpires:g.chatExpires || 0, cid:g.cid || 0, color:'#b48cff', b:3, pc:2 };   // battle icon every 30s for 3s
+  const key = [st.map, st.x, st.y, st.dir, st.inBattle, st.chat].join('|');
+  if (key !== g.last || performance.now() - g.lastAt >= 2000) {                                  // on change + 2s heartbeat
+    g.last = key; g.lastAt = performance.now();
+    g.conn.send({ ...st, seq: ++g.seq, ts: Date.now() });
+  }
+}
+function summonGhost() {
+  if (ghost) return banishGhost();
+  if (!me.id) return setStatus('Wait for your Room ID before summoning a ghost.');
+  const g = ghost = { peer:new Peer(), seq:0, ticks:0, step:0, id:'', conn:null, timer:null, lastAt:0 };
+  $('ghostBtn').textContent = '✖ Banish Ghost'; setStatus('Summoning ghost…');
+  g.peer.on('open', id => {
+    g.id = id;
+    g.conn = g.peer.connect(me.id, { reliable:true });
+    g.conn.on('open', () => {
+      setStatus('Ghost joined via PeerJS (' + id.slice(0, 6) + '…). ' + (me.map ? 'Look 2 tiles around you.' : 'Load a game: ghost is on your map, hidden on map 0.'));
+      g.timer = setInterval(() => ghostTick(g), 100);
+    });
+    g.conn.on('close', () => { if (ghost === g) banishGhost(); });
+  });
+  g.peer.on('error', e => { setStatus('Ghost: ' + e.type); if (ghost === g) banishGhost(); });
+}
+$('ghostBtn').onclick = summonGhost;
+
+/* ---------- chat ---------- */
+const chatLog = $('chatLog');
+function logLine(cls, parts) {
+  const nearBottom = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 30;
+  const d = document.createElement('div'); if (cls) d.className = cls;
+  for (const [c, txt, color] of parts) { const s = document.createElement('span'); s.className = c; s.textContent = txt; if (color) s.style.color = color; d.append(s); }
+  chatLog.append(d);
+  while (chatLog.childElementCount > 150) chatLog.firstChild.remove();
+  if (nearBottom) chatLog.scrollTop = chatLog.scrollHeight;
+}
+const clock = () => new Date().toTimeString().slice(0, 5);
+function addChat(name, text, color) { logLine('', [['t', clock()], ['n', name + ':', color], ['x', text]]); }
+function addSys(text) { logLine('sys', [['t', clock()], ['x', '* ' + text]]); }
+function sendChat() {
+  const t = clean(chatInput.value, 100).trim(); if (!t) return;
+  me.cid++; me.chat = t; me.chatExpires = Date.now() + 5000; me.chatUntil = performance.now() + 5000;
+  addChat(me.name, t, me.color);
+  broadcast(true); chatInput.value = '';
+}
+chatInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { sendChat(); chatInput.blur(); }      // back to the game after sending
+  else if (e.key === 'Escape') { chatInput.value = ''; chatInput.blur(); }
+});
+$('sendBtn').onclick = () => { sendChat(); chatInput.focus(); };
+
+/* ---------- sprite + overlay drawing ---------- */
+function sprite(c, x, y, dir, color, battle, step) {
+  x = Math.round(x); y = Math.round(y); dir &= 12;
+  const R = (a, b, w, hh, f) => { c.fillStyle = f; c.fillRect(x + a, y + b, w, hh); };
+  const hat = color, shirt = color, skin = '#f8c89c', pants = '#2b3a67';
+  R(3,1,10,9,'#000'); R(2,9,12,5,'#000'); R(3,13,10,3,'#000');           // outline
+  R(4,2,8,3,hat);                                                      // cap
+  if (dir === 4) R(4,2,8,7,hat);                                       // up: back of head
+  else {
+    R(4,5,8,4,skin);
+    if (dir === 0) { R(4,5,8,1,hat); R(5,6,1,2,'#000'); R(10,6,1,2,'#000'); }
+    else if (dir === 8) { R(3,4,3,1,hat); R(5,6,1,2,'#000'); }
+    else { R(10,4,3,1,hat); R(10,6,1,2,'#000'); }
+  }
+  R(3,9,10,4,shirt); R(3,9,10,4,'#ffffff40'); R(2,9,1,3,skin); R(13,9,1,3,skin);                // body + arms
+  R(4,13,3,2,pants); R(9,13,3,2,pants);                                // legs
+  R(4,15,3,1,'#000'); R(9,15,3,1,'#000');
+  if (step) { R(4,13,3,1,'#000'); R(9,14,3,1,'#000'); }
+  if (battle) { R(11,-6,5,7,'#000'); R(12,-5,3,5,'#e43b44'); R(13,-4,1,3,'#fff'); R(13,0,1,1,'#fff'); }
+}
+// Text is drawn in real canvas pixels (identity transform, 4x the Game Boy grid), so it stays sharp.
+// cx / y / bottom are given in Game Boy pixels and converted here.
+function bubble(c, cx, bottom, text) {
+  c.save(); c.setTransform(1, 0, 0, 1, 0, 0);
+  c.font = `10px ${FONT}`; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  const maxW = 300, lineH = 15, pad = 8, lines = [];
+  let cur = '';
+  for (const word of text.split(/\s+/)) {
+    let w = word; while (c.measureText(w).width > maxW) w = w.slice(0, -1);   // hard-cut absurdly long words
+    const test = cur ? cur + ' ' + w : w;
+    if (c.measureText(test).width <= maxW) cur = test; else { lines.push(cur); cur = w; }
+  }
+  if (cur) lines.push(cur);
+  if (lines.length > 3) { lines.length = 3; lines[2] = lines[2].replace(/.{0,2}$/, '') + '…'; }
+  const tw = Math.max(...lines.map(l => c.measureText(l).width));
+  const w = Math.ceil(tw) + pad * 2, h = lines.length * lineH + pad * 2 - 4;
+  const cx4 = cx * 4, tip = bottom * 4;
+  const x = Math.round(Math.max(4, Math.min(636 - w, cx4 - w / 2))), y = Math.round(tip - h - 10);
+  const tx = Math.round(Math.max(x + 12, Math.min(x + w - 12, cx4)));
+  c.fillStyle = '#000'; c.fillRect(x - 3, y - 3, w + 6, h + 6);
+  c.beginPath(); c.moveTo(tx - 9, y + h + 2); c.lineTo(tx + 9, y + h + 2); c.lineTo(tx, tip + 3); c.closePath(); c.fill();
+  c.fillStyle = '#fff'; c.fillRect(x, y, w, h);
+  c.beginPath(); c.moveTo(tx - 6, y + h - 1); c.lineTo(tx + 6, y + h - 1); c.lineTo(tx, tip - 1); c.closePath(); c.fill();
+  c.fillStyle = '#1a1c2c';
+  lines.forEach((l, i) => c.fillText(l, x + pad, y + pad + 8 + i * lineH - 2));
+  c.restore();
+}
+function label(c, cx, y, name) {
+  c.save(); c.setTransform(1, 0, 0, 1, 0, 0);
+  c.font = `10px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
+  c.lineJoin = 'round'; c.lineWidth = 4; c.strokeStyle = '#000'; c.strokeText(name, cx * 4, y * 4);
+  c.fillStyle = '#fff'; c.fillText(name, cx * 4, y * 4);
+  c.restore();
+}
+
+let lx = null, ly = null, lmap = -1, lastT = performance.now();
+const lerp = (a, b, dt) => a + (b - a) * Math.min(1, 1 - Math.exp(-dt / 50));   // ~95% in 150ms
+
+function drawOverlay(t, dt) {
+  octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, 640, 576);
+  octx.setTransform(4, 0, 0, 4, 0, 0); octx.imageSmoothingEnabled = false;   // sprites keep working in 160x144 coordinates
+  if (lx === null || lmap !== me.map || Math.abs(lx - me.x) > 3 || Math.abs(ly - me.y) > 3) { lx = me.x; ly = me.y; lmap = me.map; }
+  lx = lerp(lx, me.x, dt); ly = lerp(ly, me.y, dt);
+  const testMode = !!ghost && !ramOk;   // no game data yet: still show the ghost so the connection can be tested
+  const showRemote = (romLoaded && ramOk && !me.inBattle) || testMode;
+  const list = [];
+  for (const r of remotes.values()) {
+    if (t - r.lastSeen > 7000) { remotes.delete(r.id); lastSeq.delete(r.id); addSys((r.name || 'A player') + ' left'); continue; }
+    if (Math.abs(r.rx - r.x) > 3 || Math.abs(r.ry - r.y) > 3) { r.rx = r.x; r.ry = r.y; }
+    r.rx = lerp(r.rx, r.x, dt); r.ry = lerp(r.ry, r.y, dt);
+    if (showRemote && r.map === me.map) list.push(r);
+  }
+  list.sort((a, b) => a.ry - b.ry);
+  for (const r of list) {
+    const sx = 64 + (r.rx - lx) * 16, sy = 60 + (r.ry - ly) * 16;
+    if (sx < -16 || sx > 160 || sy < -24 || sy > 144) continue;
+    const moving = Math.abs(r.x - r.rx) + Math.abs(r.y - r.ry) > 0.05;
+    sprite(octx, sx, sy, r.dir, r.color, r.inBattle !== 0, moving && (Math.floor(t / 120) % 2));
+    label(octx, Math.round(sx + 8), Math.round(sy - 3), r.name);
+    if (r.chat && t < (r.chatUntil || 0)) bubble(octx, sx + 8, sy - 8, r.chat);
+  }
+  if (me.chat && t < (me.chatUntil || 0) && romLoaded && !me.inBattle) bubble(octx, 72, 57, me.chat);   // my own bubble
+}
+
+/* ---------- player list ---------- */
+const bits = n => { let c = 0; for (n &= 255; n; n &= n - 1) c++; return c; };
+const BADGES = ['Boulder', 'Cascade', 'Thunder', 'Rainbow', 'Soul', 'Marsh', 'Volcano', 'Earth'];
+const BCOL = ['#9a8a6a', '#4aa3ff', '#ffd23f', '#6ee06e', '#e75cc7', '#c7a3ff', '#ff7a3d', '#8a6b3a'];
+BADGES.forEach((n, i) => { const e = document.createElement('span'); e.className = 'bdg'; e.title = n + ' Badge'; e.style.setProperty('--c', BCOL[i]); e.textContent = i + 1; $('badges').append(e); });
+for (let i = 0; i < 6; i++) { const e = document.createElement('span'); e.className = 'slot'; $('party').append(e); }
+function renderHud() {
+  [...$('badges').children].forEach((e, i) => e.classList.toggle('on', ramOk && !!((me.badges >> i) & 1)));
+  [...$('party').children].forEach((e, i) => { const on = ramOk && i < me.pc; e.classList.toggle('on', on); e.textContent = on ? 'Lv' + me.lv[i] : '·'; });
+}
+function renderPlayers() {
+  const ul = $('players'); ul.textContent = '';
+  const add = (name, map, cls, extra, badges, pc) => {
+    const li = document.createElement('li'); if (cls) li.className = cls;
+    const a = document.createElement('span'), b = document.createElement('span'), stats = document.createElement('small');
+    stats.textContent = `🏅${bits(badges)} · ${Math.min(6, pc)} Pokémon`; a.append(name, stats);
+    b.textContent = mapName(map) + (extra || ''); li.title = 'Map 0x' + map.toString(16).toUpperCase(); li.append(a, b); ul.append(li);
+  };
+  const here = r => { if (!ramOk || r.map !== me.map) return ''; const dx = r.x - me.x, dy = r.y - me.y;   // map locator: same map -> offset in tiles
+    return dx || dy ? ` · ${Math.abs(dx)}${dx < 0 ? 'W' : 'E'} ${Math.abs(dy)}${dy < 0 ? 'N' : 'S'}` : ' · here'; };
+  add(me.name + ' (you)', me.map, 'me', '', me.badges, me.pc);
+  [...remotes.values()].sort((a, b) => (b.map === me.map) - (a.map === me.map))
+    .forEach(r => add(r.name + (r.inBattle ? ' ⚔' : ''), r.map, '', here(r), r.b, r.pc));
+  $('count').textContent = 1 + remotes.size; renderHud();
+  $('led').className = conns.size ? 'on' : '';
+  $('ledText').textContent = conns.size ? conns.size + ' LINKED' : (me.id ? 'WAITING' : 'OFFLINE');
+  let why = 'visible';
+  if (!romLoaded || !ramOk) why = ghost ? 'test mode (no game data yet)' : (romLoaded ? 'no game data' : 'no ROM');
+  else if (me.inBattle) why = 'hidden: you are in battle';
+  const gs = ghost ? (ghost.conn && ghost.conn.open ? 'ghost linked' : 'ghost connecting…') : 'no ghost';
+  $('netInfo').textContent = `net: ${conns.size} conn · ${remotes.size} remote · ${gs} · overlay ${why} · host ${roster()[0] === me.id ? 'you' : (roster()[0] || '').slice(0, 6)}`;
+}
+setInterval(renderPlayers, 500);
+
+/* ---------- main loop ---------- */
+let busy = false;
+async function poll() {
+  if (busy || !romLoaded || document.hidden) return;   // never read RAM while the tab is hidden
+  busy = true; let ok = false;
+  try {
+    const r = await readRam();
+    if (r) {
+      ok = true;
+      const g = r.get;
+      me.map = g(0xD35E); me.y = g(0xD361); me.x = g(0xD362); me.dir = g(0xC109) & 0x0C; me.inBattle = g(0xD057) ? 1 : 0; ramFails = 0;
+      me.badges = g(0xD356); me.pc = Math.min(6, g(0xD163)); me.lv = Array.from({ length: me.pc }, (_, i) => g(0xD18C + i * 0x2C));
+      if (r.how !== lastHow) { lastHow = r.how; console.log('RAM source:', r.how); }
+      ramInfo.textContent = `RAM ✓ [${r.how}] map 0x${me.map.toString(16).toUpperCase().padStart(2, '0')} (${mapName(me.map)}) x=${me.x} y=${me.y} dir=${me.dir} battle=${me.inBattle}`;
+    } else ramInfo.textContent = 'RAM: scanning for Game Boy memory… (start or load a game)';
+  } catch (e) { ramFails++; ramInfo.textContent = 'RAM error: ' + e.message; }
+  ramOk = ok; busy = false;
+}
+// Called by WasmBoy's updateGraphicsCallback once per emulated frame: draw only, never touch the worker.
+function frameTick() {
+  const t = performance.now(), dt = Math.min(100, t - lastT); lastT = t;
+  drawOverlay(t, dt);
+}
+// RAM reads + network broadcast throttled to 10 Hz so the WasmBoy worker queue isn't flooded.
+setInterval(async () => { await poll(); broadcast(false); }, 100);
+// Tab switching: browsers stop requestAnimationFrame in hidden tabs, and WasmBoy's save-state read pauses/resumes
+// the core, so a pause that lands while hidden can leave the emulator stopped. Resume explicitly.
+async function resumeEmu() {
+  if (!romLoaded || document.hidden) return;
+  try {
+    gains.forEach(g => g.context.state === 'suspended' && g.context.resume());
+    if (!busy && WasmBoy.isPlaying && !WasmBoy.isPlaying()) { await WasmBoy.play(); lastT = performance.now(); }
+  } catch (e) { console.warn('resume failed', e); }
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); else setTimeout(resumeEmu, 50); });
+addEventListener('focus', () => setTimeout(resumeEmu, 50));
+setInterval(resumeEmu, 1000);   // watchdog: if the core is ever left paused while visible, restart it
+// Keep the overlay clear (and bubbles expiring) even if no emulator frames are arriving.
+// (also covers the case where WasmBoy's graphics callback never fires: redraw ~20x/s if it has gone quiet)
+setInterval(() => { if (!romLoaded || performance.now() - lastCbAt > 200) frameTick(); }, 50);
+
+/* ---------- auto-boot the cached ROM ---------- */
+kvGet('rom').then(r => { if (r && !booted) { $('clearBtn').hidden = false; startRom(r.buf, r.name); } }).catch(err => console.warn('ROM cache unavailable', err));
+// Browsers hold audio until the first interaction, which an auto-boot doesn't have.
+for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { if (romLoaded) WasmBoy.resumeAudioContext(); });
+</script>
+</body>
+</html>
