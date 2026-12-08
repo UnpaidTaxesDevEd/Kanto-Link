@@ -68,7 +68,8 @@ button:active,label.btn:active{transform:translateY(3px);box-shadow:0 1px 0 #a37
 #players{list-style:none;margin:0;padding:0;max-height:140px;overflow:auto}
 #players li{display:flex;justify-content:space-between;gap:8px;padding:5px 4px;border-bottom:1px dashed #2c3470;font-size:12px}
 #players li::before{content:"";width:8px;height:8px;background:var(--blue);margin:5px 6px 0 0;flex:none}
-#players li span:first-of-type{flex:1}#players small{display:block;color:var(--dim)}#players li span:last-child{color:var(--dim)}
+#players li span:first-of-type{flex:1}#players small{display:block;color:var(--dim)}#players li span:nth-of-type(2){color:var(--dim)}
+#players li button{align-self:center;padding:2px 6px;font-size:11px;box-shadow:none}
 #players .me,#players .me span:first-of-type{color:var(--acc)}#players .me::before{background:var(--acc)}
 #chatLog{height:210px;overflow-y:auto;background:#080b1a;border:3px solid #2c3470;border-radius:6px;padding:6px 8px;font-size:13px;word-break:break-word;background-image:repeating-linear-gradient(0deg,#ffffff05 0 1px,transparent 1px 3px)}
 #chatLog div{margin:3px 0}
@@ -76,6 +77,14 @@ button:active,label.btn:active{transform:translateY(3px);box-shadow:0 1px 0 #a37
 #chatLog .n{font-weight:bold;margin-right:6px;text-shadow:0 0 3px #fff8}
 #chatLog .sys{color:var(--dim);font-style:italic}
 *::-webkit-scrollbar{width:9px}*::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px}*::-webkit-scrollbar-track{background:#0000}
+button:disabled{opacity:.45;cursor:default;filter:none;transform:none}
+#invite{position:fixed;z-index:20;top:14px;left:50%;transform:translateX(-50%);width:min(440px,92vw);background:#f8f8f0;color:var(--ink);border:4px solid var(--ink);border-radius:8px;padding:12px 14px;font-weight:bold;box-shadow:6px 6px 0 #000a;display:grid;gap:10px}
+#tradeModal{position:fixed;z-index:10;inset:0;background:#05071299;display:grid;place-items:center;padding:12px}
+#tradeBox{width:min(640px,100%);max-height:100%;overflow:auto}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:10px}.col{display:grid;gap:7px;align-content:start;min-width:0}
+.col h3{margin:0;font:9px var(--pix);color:var(--acc);overflow-wrap:anywhere}
+.mon{text-align:left;background:#0b0e22;color:var(--fg);border:3px solid #2c3470;box-shadow:none;min-height:46px;overflow-wrap:anywhere}
+.mon:disabled{opacity:1}.mon.empty{opacity:.4}.mon.sel{border-color:var(--acc);background:#2b2a12}.mon.locked{border-color:var(--green)}
 </style>
 </head>
 <body>
@@ -138,6 +147,15 @@ button:active,label.btn:active{transform:translateY(3px);box-shadow:0 1px 0 #a37
     </aside>
   </main>
 </div>
+
+<div id="invite" role="alertdialog" hidden><span id="inviteText"></span>
+  <div class="row"><button id="acceptBtn" class="blue">Accept</button><button id="declineBtn" class="red">Decline</button></div></div>
+<div id="tradeModal" role="dialog" aria-modal="true" aria-label="Pokémon trade" hidden><div class="card" id="tradeBox">
+  <h2>LINK TRADE</h2><div class="body">
+    <div class="cols"><div class="col"><h3>YOU</h3><div class="col" id="myMons"></div></div><div class="col"><h3 id="theirName">PARTNER</h3><div class="col" id="theirMons"></div></div></div>
+    <div id="tradeMsg" aria-live="polite"></div>
+    <div class="row"><button id="lockBtn" class="blue">Lock In</button><button id="cancelBtn" class="red">Cancel</button></div>
+  </div></div></div>
 
 <script type="module">
 import { WasmBoy } from "https://esm.sh/wasmboy@0.7.1";
@@ -307,6 +325,7 @@ let fast = false;
 function setFast(on) { if (fast === on || !romLoaded) return; fast = on; WasmBoy.setSpeed(on ? 3 : 1); }
 const releaseAll = () => { for (const k in pad) pad[k] = false; pushPad(); setFast(false); };
 addEventListener('keydown', e => {
+  if (T && !$('tradeModal').hidden) { if (e.code === 'Escape') closeTrade(true); return; }   // trading: no input to the game
   if (typing()) return;                       // typing in any text box: nothing reaches the emulator
   if (e.code === 'Tab' && romLoaded) { e.preventDefault(); setFast(true); return; }
   if (e.code === 'Enter') { e.preventDefault(); releaseAll(); chatInput.focus(); return; }
@@ -417,6 +436,7 @@ function broadcast(force) {
 }
 
 function receive(pkt, fromConn) {
+  if (typeof pkt?.type === 'string' && pkt.type.startsWith('trade-')) return routeTrade(pkt, fromConn);
   if (!pkt || typeof pkt !== 'object' || !pkt.id || pkt.id === me.id) return;
   const s = num(pkt.seq);
   if (s <= (lastSeq.get(pkt.id) ?? -1)) return;            // duplicate / stale
@@ -556,15 +576,255 @@ function addChat(name, text, color) { logLine('', [['t', clock()], ['n', name + 
 function addSys(text) { logLine('sys', [['t', clock()], ['x', '* ' + text]]); }
 function sendChat() {
   const t = clean(chatInput.value, 100).trim(); if (!t) return;
+  say(t); chatInput.value = '';
+}
+function say(t) {
   me.cid++; me.chat = t; me.chatExpires = Date.now() + 5000; me.chatUntil = performance.now() + 5000;
   addChat(me.name, t, me.color);
-  broadcast(true); chatInput.value = '';
+  broadcast(true);
 }
 chatInput.addEventListener('keydown', e => {
   if (e.key === 'Enter') { sendChat(); chatInput.blur(); }      // back to the game after sending
   else if (e.key === 'Escape') { chatInput.value = ''; chatInput.blur(); }
 });
 $('sendBtn').onclick = () => { sendChat(); chatInput.focus(); };
+
+/* ---------- link trading ---------- */
+// Party layout from the pret/pokered symbol file (Red/Blue US).
+const COUNT = 0xD163, LIST = 0xD164, DATA = 0xD16B, OT = 0xD273, NICK = 0xD2B5;
+const NAMES = ['', ...'RHYDON,KANGASKHAN,NIDORAN♂,CLEFAIRY,SPEAROW,VOLTORB,NIDOKING,SLOWBRO,IVYSAUR,EXEGGUTOR,LICKITUNG,EXEGGCUTE,GRIMER,GENGAR,NIDORAN♀,NIDOQUEEN,CUBONE,RHYHORN,LAPRAS,ARCANINE,MEW,GYARADOS,SHELLDER,TENTACOOL,GASTLY,SCYTHER,STARYU,BLASTOISE,PINSIR,TANGELA,,,GROWLITHE,ONIX,FEAROW,PIDGEY,SLOWPOKE,KADABRA,GRAVELER,CHANSEY,MACHOKE,MR.MIME,HITMONLEE,HITMONCHAN,ARBOK,PARASECT,PSYDUCK,DROWZEE,GOLEM,,MAGMAR,,ELECTABUZZ,MAGNETON,KOFFING,,MANKEY,SEEL,DIGLETT,TAUROS,,,,FARFETCH\'D,VENONAT,DRAGONITE,,,,DODUO,POLIWAG,JYNX,MOLTRES,ARTICUNO,ZAPDOS,DITTO,MEOWTH,KRABBY,,,,VULPIX,NINETALES,PIKACHU,RAICHU,,,DRATINI,DRAGONAIR,KABUTO,KABUTOPS,HORSEA,SEADRA,,,SANDSHREW,SANDSLASH,OMANYTE,OMASTAR,JIGGLYPUFF,WIGGLYTUFF,EEVEE,FLAREON,JOLTEON,VAPOREON,MACHOP,ZUBAT,EKANS,PARAS,POLIWHIRL,POLIWRATH,WEEDLE,KAKUNA,BEEDRILL,,DODRIO,PRIMEAPE,DUGTRIO,VENOMOTH,DEWGONG,,,CATERPIE,METAPOD,BUTTERFREE,MACHAMP,,GOLDUCK,HYPNO,GOLBAT,MEWTWO,SNORLAX,MAGIKARP,,,MUK,,KINGLER,CLOYSTER,,ELECTRODE,CLEFABLE,WEEZING,PERSIAN,MAROWAK,,HAUNTER,ABRA,ALAKAZAM,PIDGEOTTO,PIDGEOT,STARMIE,BULBASAUR,VENUSAUR,TENTACRUEL,,GOLDEEN,SEAKING,,,,,PONYTA,RAPIDASH,RATTATA,RATICATE,NIDORINO,NIDORINA,GEODUDE,PORYGON,AERODACTYL,,MAGNEMITE,,,CHARMANDER,SQUIRTLE,CHARMELEON,WARTORTLE,CHARIZARD,,,,,ODDISH,GLOOM,VILEPLUME,BELLSPROUT,WEEPINBELL,VICTREEBEL'.split(',')];
+const CHARS = { 0x7F:' ', 0xE0:"'", 0xE3:'-', 0xE8:'.', 0xEF:'♂', 0xF5:'♀' };
+for (let i = 0; i < 26; i++) { CHARS[0x80 + i] = String.fromCharCode(65 + i); CHARS[0xA0 + i] = String.fromCharCode(97 + i); }
+for (let i = 0; i < 10; i++) CHARS[0xF6 + i] = String(i);
+const text = a => { let t = ''; for (const c of a) { if (c === 0x50) break; t += CHARS[c] ?? '?'; } return t; };
+const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+// Trade evolutions: internal ID -> [new ID, old name, new name, base HP/Atk/Def/Spd/Spc]
+const EVOS = { 0x26:[0x95, 'KADABRA', 'ALAKAZAM', [55,50,45,120,135]], 0x29:[0x7E, 'MACHOKE', 'MACHAMP', [90,130,80,55,65]],
+  0x27:[0x31, 'GRAVELER', 'GOLEM', [80,110,130,45,55]], 0x93:[0x0E, 'HAUNTER', 'GENGAR', [60,65,60,110,130]] };
+function evolve(mon) {
+  const e = EVOS[mon.data[0]]; if (!e) return { mon };
+  const [id, from, to, base] = e, d = [...mon.data], lv = d[33];
+  const word = o => d[o] << 8 | d[o + 1], put = (o, v) => { d[o] = v >> 8; d[o + 1] = v & 255; };
+  const dv = [0, d[27] >> 4, d[27] & 15, d[28] >> 4, d[28] & 15];
+  dv[0] = (dv[1] & 1) << 3 | (dv[2] & 1) << 2 | (dv[3] & 1) << 1 | (dv[4] & 1);
+  const oldMax = word(34);
+  base.forEach((b, i) => {                                     // Gen 1 stat formula
+    const se = Math.floor(Math.min(255, Math.ceil(Math.sqrt(word(17 + i * 2)))) / 4);
+    put(34 + i * 2, Math.min(999, Math.floor(((b + dv[i]) * 2 + se) * lv / 100) + (i ? 5 : lv + 10)));
+  });
+  put(1, Math.max(0, word(1) + word(34) - oldMax));            // current HP rises with max HP
+  d[0] = id;
+  let nick = mon.nick;
+  if (text(nick) === from) nick = Array.from({ length: 11 }, (_, i) => i < to.length ? 0x80 + to.charCodeAt(i) - 65 : 0x50);   // not nicknamed
+  return { mon: { data: d, ot: mon.ot, nick }, from, to };
+}
+
+// Returns the party as raw bytes, or null if RAM doesn't look like a loaded Red/Blue (US) game.
+async function readParty() {
+  if (!romLoaded || !ramOk || swapping) return null;
+  const r = await readRam(); if (!r) return null;
+  const n = r.get(COUNT); if (n < 1 || n > 6 || r.get(LIST + n) !== 0xFF) return null;
+  const bytes = (a, len) => Array.from({ length: len }, (_, i) => r.get(a + i));
+  const party = Array.from({ length: n }, (_, i) => ({ data: bytes(DATA + i * 44, 44), ot: bytes(OT + i * 11, 11), nick: bytes(NICK + i * 11, 11) }));
+  return party.every((m, i) => NAMES[m.data[0]] && r.get(LIST + i) === m.data[0]) ? party : null;
+}
+const summary = p => p.map(m => ({ s: m.data[0], l: m.data[33], n: text(m.nick) }));
+const canTrade = async () => me.inBattle ? null : readParty();
+const NOPE = 'Trading needs a loaded game with at least one Pokémon, outside battle.';
+
+let T = null, outgoing = null, incoming = null, swapping = false, tradeSeq = 0;
+const seenMsgs = new Set();
+const sendTrade = (to, type, extra = {}) => forward({ type, from: me.id, to, name: me.name, mid: me.id + ':' + (++tradeSeq), ...extra });
+function forward(m, except) {                                  // direct if linked, otherwise relayed through peers
+  const direct = conns.get(m.to);
+  if (direct?.open) { try { direct.send(m); } catch {} } else sendAll(m, except);
+}
+function routeTrade(m, c) {
+  if (m.from === me.id || typeof m.from !== 'string' || typeof m.mid !== 'string' || seenMsgs.has(m.mid)) return;
+  seenMsgs.add(m.mid); if (seenMsgs.size > 500) seenMsgs.delete(seenMsgs.values().next().value);
+  if (m.to !== me.id) return forward(m, c.peer);
+  onTrade(m);
+}
+
+async function invite(id) {
+  if (T || outgoing) return;
+  if (ghost && id === ghost.id) return setStatus('The ghost has no Pokémon to trade.');
+  if (!await canTrade()) return setStatus(NOPE);
+  const o = outgoing = { peer: id, sid: me.id + ':' + Date.now() };
+  sendTrade(id, 'trade-invite', { sid: o.sid });
+  setStatus('Trade request sent…');
+  setTimeout(() => { if (outgoing === o) { outgoing = null; sendTrade(id, 'trade-cancel', { sid: o.sid }); setStatus('Trade request timed out.'); } }, 30000);
+}
+function showInvite(m) {
+  incoming = m; $('invite').hidden = !m;
+  if (m) $('inviteText').textContent = clean(m.name, 12) + ' wants to trade Pokémon with you.';
+}
+$('declineBtn').onclick = () => { const m = incoming; showInvite(null); if (m) sendTrade(m.from, 'trade-decline', { sid: m.sid }); };
+$('acceptBtn').onclick = async () => {
+  const m = incoming; if (!m) return; showInvite(null);
+  const party = await canTrade();
+  if (!party) { sendTrade(m.from, 'trade-decline', { sid: m.sid, why: 'cannot trade right now' }); return setStatus(NOPE); }
+  sendTrade(m.from, 'trade-accept', { sid: m.sid });
+  openTrade(m.from, m.sid, m.name, party);
+};
+
+function openTrade(peerId, sid, name, party) {
+  T = { peer: peerId, sid, name: clean(name, 12) || 'Trainer', party, theirs: [], pick: null, offer: null, theirLock: null, theirMon: null,
+        sentMon: false, sentReady: false, theirReady: false, committed: false, done: false, msg: 'Pick one of your Pokémon, then Lock In.' };
+  releaseAll(); document.activeElement?.blur();
+  setStatus('Trading with ' + T.name + '.');
+  $('tradeModal').hidden = false; $('theirName').textContent = T.name;
+  sendTrade(T.peer, 'trade-party', { sid, party: summary(party) });
+  drawTrade();
+}
+function drawTrade() {
+  if (!T) return;
+  const fill = (el, list, mine) => el.replaceChildren(...Array.from({ length: 6 }, (_, i) => {
+    const m = list[i], b = document.createElement('button');
+    const sel = mine ? T.pick === i : T.theirLock === i, locked = sel && (!mine || T.offer);
+    b.className = 'mon' + (m ? '' : ' empty') + (sel ? ' sel' : '') + (locked ? ' locked' : '');
+    const sp = m && (NAMES[m.s] || '???');
+    b.textContent = m ? `${i + 1}. ${m.n && m.n !== sp ? m.n + ' (' + sp + ')' : sp} · Lv${m.l}${locked ? ' 🔒' : ''}` : `${i + 1}. —`;
+    b.disabled = !mine || !m || !!T.offer;
+    b.onclick = () => { T.pick = i; drawTrade(); };
+    return b;
+  }));
+  fill($('myMons'), summary(T.party), true); fill($('theirMons'), T.theirs, false);
+  $('tradeMsg').textContent = T.msg;
+  $('lockBtn').disabled = T.pick === null || !!T.offer || !T.theirs.length;
+  $('lockBtn').hidden = T.done;
+  $('cancelBtn').disabled = T.sentReady && !T.done;           // past the point of no return
+  $('cancelBtn').textContent = T.done ? 'Close' : 'Cancel';
+}
+function closeTrade(notify, why) {
+  if (!T || (T.sentReady && !T.done && notify)) return;
+  if (notify && !T.done) sendTrade(T.peer, 'trade-cancel', { sid: T.sid });
+  T = null; $('tradeModal').hidden = true; setStatus(why || 'Trade window closed.');
+}
+$('cancelBtn').onclick = () => closeTrade(true, 'Trade cancelled.');
+$('lockBtn').onclick = async () => {
+  const t = T; if (!t || t.pick === null || t.offer) return;
+  const party = await readParty(); if (T !== t) return;
+  if (!party?.[t.pick]) { t.msg = 'Could not read that slot. Try again.'; return drawTrade(); }
+  t.party = party; t.offer = party[t.pick]; t.msg = 'Locked in. Waiting for ' + t.name + '…';
+  sendTrade(t.peer, 'trade-lock', { sid: t.sid, slot: t.pick });
+  drawTrade(); stepTrade();
+};
+
+const validMon = m => m && [[m.data, 44], [m.ot, 11], [m.nick, 11]].every(([a, n]) => Array.isArray(a) && a.length === n && a.every(v => Number.isInteger(v) && v >= 0 && v <= 255))
+  && !!NAMES[m.data[0]] && m.data[33] >= 1;
+
+function onTrade(m) {
+  if (m.type === 'trade-invite') {
+    if (T || incoming || outgoing) return sendTrade(m.from, 'trade-decline', { sid: m.sid, why: 'busy' });
+    return showInvite(m);
+  }
+  if (incoming && m.type === 'trade-cancel' && m.sid === incoming.sid && m.from === incoming.from) return showInvite(null);
+  if (outgoing && m.from === outgoing.peer && m.sid === outgoing.sid) {
+    if (m.type === 'trade-decline') { outgoing = null; return setStatus(`${clean(m.name, 12)} declined${m.why ? ' (' + clean(m.why, 40) + ')' : ''}.`); }
+    if (m.type === 'trade-accept') {
+      const o = outgoing;
+      return void canTrade().then(party => {
+        if (outgoing !== o) return;
+        outgoing = null;
+        if (!party) { sendTrade(m.from, 'trade-cancel', { sid: m.sid }); return setStatus(NOPE); }
+        openTrade(m.from, m.sid, m.name, party);
+        if (o.theirParty) { T.theirs = o.theirParty; drawTrade(); }
+      });
+    }
+    if (m.type === 'trade-party') outgoing.theirParty = cleanParty(m.party);   // arrived while we were still opening
+    return;
+  }
+  if (!T || m.from !== T.peer || m.sid !== T.sid) return;
+  if (m.type === 'trade-cancel') { if (!T.committed) closeTrade(false, T.name + ' cancelled the trade.'); return; }
+  if (m.type === 'trade-party') T.theirs = cleanParty(m.party);
+  if (m.type === 'trade-lock' && T.theirLock === null && T.theirs[m.slot]) { T.theirLock = m.slot; if (!T.offer) T.msg = T.name + ' has locked in.'; }
+  if (m.type === 'trade-mon' && validMon(m.mon)) T.theirMon = m.mon;
+  if (m.type === 'trade-ready') T.theirReady = true;
+  drawTrade(); stepTrade();
+}
+const cleanParty = p => (Array.isArray(p) ? p : []).slice(0, 6).map(x => ({ s: num(x?.s), l: num(x?.l), n: clean(x?.n, 10) }));
+// The emulator can only be paused and rewritten while the tab is visible.
+const visible = () => new Promise(res => { const check = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', check); res(); } }; document.addEventListener('visibilitychange', check); check(); });
+
+// both locked -> swap bytes -> both confirm ready -> write
+async function stepTrade() {
+  const t = T; if (!t || !t.offer || t.theirLock === null) return;
+  if (!t.sentMon) { t.sentMon = true; t.msg = 'Both locked in. Trading…'; sendTrade(t.peer, 'trade-mon', { sid: t.sid, mon: t.offer }); drawTrade(); }
+  if (t.theirMon && !t.sentReady && !t.checking) {
+    t.checking = true;
+    await visible();
+    const now = await readParty(); t.checking = false;
+    if (T !== t) return;
+    if (!now?.[t.pick] || !same(now[t.pick].data, t.offer.data) || me.inBattle) return closeTrade(true, 'Trade aborted: your party changed.');
+    t.sentReady = true; sendTrade(t.peer, 'trade-ready', { sid: t.sid }); drawTrade();
+  }
+  if (t.sentReady && t.theirReady && !t.committed) {
+    t.committed = true;
+    const gave = NAMES[t.offer.data[0]], evo = evolve(t.theirMon), got = NAMES[evo.mon.data[0]];
+    try {
+      t.msg = 'Writing to your game… keep this tab open.'; drawTrade();
+      await writeMon(t.pick, evo.mon);
+      t.msg = `Traded ${gave} for ${got}! Now SAVE in the game menu to keep it.`;
+      addSys(`You traded ${gave} for ${got} with ${t.name}. Save your game!`);
+      if (evo.to) say(`My ${evo.from} evolved into ${evo.to}!`);
+    } catch (err) {
+      console.error(err);
+      t.msg = 'Trade FAILED on your side: ' + err.message + '. Do not save; both players should reload.';
+      addSys(t.msg);
+    }
+    t.done = true; if (T === t) { t.party = (await readParty()) || t.party; drawTrade(); setStatus(t.msg); }
+  }
+}
+
+// WasmBoy 0.7.1 only writes memory through loadState(), which also restores CPU state. Restoring CPU state a second
+// time in one page crashed Chromium in testing, and a trade doesn't need it, so send work memory alone.
+async function writeMemoryOnly(gb) {
+  const send = Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function (data, ...rest) {
+    const m = data?.message;
+    if (m?.type === 'SET_MEMORY') for (const k of ['CARTRIDGE_RAM', 'PALETTE_MEMORY', 'INTERNAL_STATE']) delete m[k];
+    return send.call(this, data, ...rest);
+  };
+  try {
+    await WasmBoy.loadState({ wasmboyMemory: { gameBoyMemory: gb, cartridgeRam: new Uint8Array(0), wasmBoyPaletteMemory: new Uint8Array(0), wasmBoyInternalState: new Uint8Array(0) } });
+  } finally { Worker.prototype.postMessage = send; }
+}
+async function writeMon(slot, mon) {
+  await visible();
+  swapping = true;
+  try {
+    while (busy) await new Promise(r => setTimeout(r, 20));
+    setFast(false);
+    // Emulator memory is not indexed by Game Boy address: ask where it starts and where work RAM (0xC000) sits.
+    const val = async k => { const v = await WasmBoy._getWasmConstant(k); return +(v?.response ?? v); };
+    const start = await val('GAMEBOY_INTERNAL_MEMORY_LOCATION'), size = await val('GAMEBOY_INTERNAL_MEMORY_SIZE');
+    const wram = await val('WORK_RAM_LOCATION') - start;
+    const read = async () => new Uint8Array(await WasmBoy._getWasmMemorySection(start, start + size)).slice();
+    await WasmBoy.pause();
+    await new Promise(r => setTimeout(r, 150));                 // let any in-flight frame finish
+    const gb = await read(), at = a => wram + a - 0xC000;       // live copy of the paused game
+    const n = gb[at(COUNT)];
+    if (!(slot < n && n <= 6) || gb[at(LIST + n)] !== 0xFF || gb[at(LIST + slot)] !== gb[at(DATA + slot * 44)]) throw new Error('unexpected party memory, nothing written');
+    gb[at(LIST + slot)] = mon.data[0];
+    gb.set(mon.data, at(DATA + slot * 44));
+    gb.set(mon.ot, at(OT + slot * 11));
+    gb.set(mon.nick, at(NICK + slot * 11));
+    await writeMemoryOnly(gb);
+    const after = await read();
+    if (!same([...after.subarray(at(DATA + slot * 44), at(DATA + slot * 44) + 44)], mon.data)) throw new Error('write did not take effect');
+  } finally {
+    try { await WasmBoy.play(); } catch {}
+    swapping = false;
+  }
+}
+setInterval(() => {                                             // partner gone?
+  if (incoming && !remotes.has(incoming.from)) showInvite(null);
+  if (outgoing && !remotes.has(outgoing.peer)) outgoing = null;
+  if (T && !T.done && !T.committed && !remotes.has(T.peer)) { T.sentReady = false; closeTrade(false, 'Trade cancelled: partner disconnected.'); }
+}, 1000);
+addEventListener('beforeunload', e => { if (T?.sentReady && !T.done) e.preventDefault(); });
 
 /* ---------- sprite + overlay drawing ---------- */
 function sprite(c, x, y, dir, color, battle, step) {
@@ -660,19 +920,31 @@ function renderHud() {
   [...$('badges').children].forEach((e, i) => e.classList.toggle('on', ramOk && !!((me.badges >> i) & 1)));
   [...$('party').children].forEach((e, i) => { const on = ramOk && i < me.pc; e.classList.toggle('on', on); e.textContent = on ? 'Lv' + me.lv[i] : '·'; });
 }
+const rows = new Map();
 function renderPlayers() {
-  const ul = $('players'); ul.textContent = '';
-  const add = (name, map, cls, extra, badges, pc) => {
-    const li = document.createElement('li'); if (cls) li.className = cls;
-    const a = document.createElement('span'), b = document.createElement('span'), stats = document.createElement('small');
-    stats.textContent = `🏅${bits(badges)} · ${Math.min(6, pc)} Pokémon`; a.append(name, stats);
-    b.textContent = mapName(map) + (extra || ''); li.title = 'Map 0x' + map.toString(16).toUpperCase(); li.append(a, b); ul.append(li);
+  const ul = $('players'), seen = [];
+  const add = (name, map, cls, extra, badges, pc, id = '') => {
+    let li = rows.get(id);
+    if (!li) {
+      li = document.createElement('li');
+      const a = document.createElement('span'); a.append('', document.createElement('small')); li.append(a, document.createElement('span'));
+      if (id) { const t = document.createElement('button'); t.className = 'blue'; t.textContent = 'Trade'; t.onclick = () => invite(id); li.append(t); }
+      rows.set(id, li);
+    }
+    const [a, b, btn] = li.children;
+    li.className = cls || ''; li.title = 'Map 0x' + map.toString(16).toUpperCase();
+    a.firstChild.textContent = name; a.lastChild.textContent = `🏅${bits(badges)} · ${Math.min(6, pc)} Pokémon`;
+    b.textContent = mapName(map) + (extra || ''); if (btn) btn.disabled = !!(T || outgoing);
+    if (ul.children[seen.length] !== li) ul.insertBefore(li, ul.children[seen.length] || null);
+    seen.push(li);
   };
   const here = r => { if (!ramOk || r.map !== me.map) return ''; const dx = r.x - me.x, dy = r.y - me.y;   // map locator: same map -> offset in tiles
     return dx || dy ? ` · ${Math.abs(dx)}${dx < 0 ? 'W' : 'E'} ${Math.abs(dy)}${dy < 0 ? 'N' : 'S'}` : ' · here'; };
   add(me.name + ' (you)', me.map, 'me', '', me.badges, me.pc);
   [...remotes.values()].sort((a, b) => (b.map === me.map) - (a.map === me.map))
-    .forEach(r => add(r.name + (r.inBattle ? ' ⚔' : ''), r.map, '', here(r), r.b, r.pc));
+    .forEach(r => add(r.name + (r.inBattle ? ' ⚔' : ''), r.map, '', here(r), r.b, r.pc, r.id));
+  while (ul.children.length > seen.length) ul.lastChild.remove();
+  for (const [id, li] of rows) if (!li.isConnected) rows.delete(id);
   $('count').textContent = 1 + remotes.size; renderHud();
   $('led').className = conns.size ? 'on' : '';
   $('ledText').textContent = conns.size ? conns.size + ' LINKED' : (me.id ? 'WAITING' : 'OFFLINE');
@@ -687,7 +959,7 @@ setInterval(renderPlayers, 500);
 /* ---------- main loop ---------- */
 let busy = false;
 async function poll() {
-  if (busy || !romLoaded || document.hidden) return;   // never read RAM while the tab is hidden
+  if (busy || swapping || !romLoaded || document.hidden) return;   // never read RAM while the tab is hidden
   busy = true; let ok = false;
   try {
     const r = await readRam();
@@ -712,7 +984,7 @@ setInterval(async () => { await poll(); broadcast(false); }, 100);
 // Tab switching: browsers stop requestAnimationFrame in hidden tabs, and WasmBoy's save-state read pauses/resumes
 // the core, so a pause that lands while hidden can leave the emulator stopped. Resume explicitly.
 async function resumeEmu() {
-  if (!romLoaded || document.hidden) return;
+  if (!romLoaded || document.hidden || swapping) return;
   try {
     gains.forEach(g => g.context.state === 'suspended' && g.context.resume());
     if (!busy && WasmBoy.isPlaying && !WasmBoy.isPlaying()) { await WasmBoy.play(); lastT = performance.now(); }
