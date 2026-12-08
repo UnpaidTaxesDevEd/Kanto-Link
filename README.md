@@ -23,7 +23,7 @@ Walk around Kanto with friends in real time, see their live badges and party cou
 | **Enter** | Focus Chat / Send Message |
 
 ## 🚀 How to Play
-1. Open the live web app: `https://github.io`
+1. Open the live web app: `https://unpaidtaxesdeved.github.io/redm/`
 2. Click **Load ROM (.gb/.gbc)** and select your local Pokémon Red (US) ROM file.
 3. Click **Copy Invite Link** and send the URL to a friend (or paste their Room ID and click **Join Room**).
 
