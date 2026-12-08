@@ -31,4 +31,4 @@ Walk around Kanto with friends in real time, see their live badges and party cou
 This repository contains **only** original web application code. **No copyrighted ROMs, BIOS files, or Nintendo game assets are included, hosted, or distributed.** Users must supply their own legally dumped game files.
 
 ## 👤 Credits
-Created by **YOUR-USERNAME** · Licensed under the [MIT License](LICENSE).
+Created by **UnpaidTaxesDevEd** · Licensed under the [MIT License](LICENSE).
