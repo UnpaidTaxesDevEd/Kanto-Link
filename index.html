@@ -87,13 +87,20 @@ button:disabled{opacity:.45;cursor:default;filter:none;transform:none}
 .mon{text-align:left;background:#0b0e22;color:var(--fg);border:3px solid #2c3470;box-shadow:none;min-height:46px;overflow-wrap:anywhere}
 .mon:disabled{opacity:1}.mon.empty{opacity:.4}.mon.sel{border-color:var(--acc);background:#2b2a12}.mon.locked{border-color:var(--green)}
 #skinPrev{width:100%;max-width:288px;aspect-ratio:6/1;image-rendering:pixelated;background:#0b0e22;border:3px solid #2c3470;border-radius:6px}
+.hud{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+#pubBadge{border-color:var(--green);color:var(--green)}
+#pubBadge.full{border-color:var(--red);color:#ffb3ba}
+#toast{position:fixed;z-index:30;bottom:18px;left:50%;transform:translateX(-50%);max-width:min(480px,92vw);background:#f8f8f0;color:var(--ink);border:4px solid var(--red);border-radius:8px;padding:12px 14px;font-weight:bold;box-shadow:6px 6px 0 #000a}
 </style>
 </head>
 <body>
 <div id="app">
   <header>
     <div class="logo"><span class="ball"></span><div><h1>KANTO LINK</h1><p>Pokémon Red · Multiplayer Overworld</p></div></div>
-    <div class="link"><span id="led"></span><span id="ledText">OFFLINE</span></div>
+    <div class="hud">
+      <div class="link" id="pubBadge" hidden><span id="pubText">Public World: 1/10</span></div>
+      <div class="link"><span id="led"></span><span id="ledText">OFFLINE</span></div>
+    </div>
   </header>
 
   <main>
@@ -137,6 +144,7 @@ button:disabled{opacity:.45;cursor:default;filter:none;transform:none}
       </div></div>
 
       <div class="card"><h2>ROOM</h2><div class="body">
+        <div class="row"><button id="publicBtn" class="blue">🌍 Join Public World</button></div>
         <div class="field">Your Room ID<div class="pid" id="pid">connecting…</div></div>
         <div class="row"><button id="copyBtn">Copy Invite Link</button>
           <button id="ghostBtn" class="red" title="Spawns a second PeerJS peer in this tab that joins your room like a real player">👻 Summon Ghost</button></div>
@@ -152,6 +160,8 @@ button:disabled{opacity:.45;cursor:default;filter:none;transform:none}
     </aside>
   </main>
 </div>
+
+<div id="toast" role="status" hidden></div>
 
 <div id="invite" role="alertdialog" hidden><span id="inviteText"></span>
   <div class="row"><button id="acceptBtn" class="blue">Accept</button><button id="declineBtn" class="red">Decline</button></div></div>
@@ -465,6 +475,10 @@ function broadcast(force) {
 }
 
 function receive(pkt, fromConn) {
+  const fromHost = fromConn.peer === PUBLIC_ID;   // only the public host may send control messages
+  if (fromHost && pkt?.type === 'ROOM_FULL') return onRoomFull();
+  if (fromHost && pkt?.type === 'PUBLIC_COUNT') { publicCount = Math.min(MAX_PLAYERS, num(pkt.n)); return updatePublicBadge(); }
+  if (fromHost && pkt?.type === 'PUBLIC_RECONNECT') return onPublicReconnect(pkt);
   if (typeof pkt?.type === 'string' && pkt.type.startsWith('trade-')) return routeTrade(pkt, fromConn);
   if (!pkt || typeof pkt !== 'object' || !pkt.id || pkt.id === me.id) return;
   const s = num(pkt.seq);
@@ -487,56 +501,199 @@ function receive(pkt, fromConn) {
 }
 
 /* ---------- PeerJS ---------- */
-const peer = new Peer();
+const PUBLIC_ID = 'redm-public-lobby-1', MAX_PLAYERS = 10;
+let peer = null, peerGen = 0, hashUsed = false;
+let publicMode = false, isPublicHost = false, migrating = false;
+let claimTimer = 0, claimTries = 0, unavail = 0, lostHostAt = 0, publicCount = 0;
+let wantJoin = ''; const pending = new Map(), dead = new Map();
+const reserved = new Map();   // host only: peer id -> time reserved (max MAX_PLAYERS - 1 clients)
+
+function toast(msg, ms = 6000) {
+  const t = $('toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, ms);
+}
+
+function updatePublicBadge() {
+  const el = $('pubBadge'); $('publicBtn').textContent = publicMode ? '🚪 Leave Public World' : '🌍 Join Public World';
+  if (!publicMode || !me.id) { el.hidden = true; return; }
+  const n = Math.min(MAX_PLAYERS, isPublicHost ? 1 + conns.size : (publicCount || 1 + remotes.size));
+  $('pubText').textContent = `Public World: ${n}/${MAX_PLAYERS}`;
+  el.classList.toggle('full', n >= MAX_PLAYERS); el.hidden = false;
+}
+const broadcastCount = () => { if (isPublicHost) sendAll({ type:'PUBLIC_COUNT', n:1 + conns.size, max:MAX_PLAYERS }); updatePublicBadge(); };
+
 function wire(c) {
   c.on('open', () => {
     conns.set(c.peer, c);
+    if (c.peer === PUBLIC_ID) { lastSeq.delete(PUBLIC_ID); lostHostAt = 0; unavail = 0; }   // a new host restarts its seq counter
     c.send(packet(true));                                   // introduce myself (with my skin)
     for (const r of remotes.values()) if (r.raw) try { c.send(r.raw); } catch {}  // and share known players
     setStatus('Connected to ' + conns.size + ' peer(s).');
+    broadcastCount();
   });
   c.on('data', d => receive(d, c));
   const drop = () => {
     if (conns.get(c.peer) === c) conns.delete(c.peer);
+    if (!conns.has(c.peer)) reserved.delete(c.peer);
     dead.set(c.peer, performance.now());                       // excluded from host election until it talks again
     const r = remotes.get(c.peer); if (r) { remotes.delete(c.peer); addSys((r.name || 'A player') + ' disconnected'); }
+    broadcastCount();
   };
   c.on('close', drop); c.on('error', drop);
 }
-let wantJoin = ''; const pending = new Map(), dead = new Map();
 function join(id) {
-  id = id.trim(); if (!id || id === me.id || conns.has(id)) return;
+  id = id.trim(); if (!id || id === me.id || conns.has(id) || !peer || !me.id) return;
   const now = performance.now(); if (now - (pending.get(id) ?? -1e9) < 4000) return; pending.set(id, now);
   wire(peer.connect(id, { reliable:true }));
 }
-peer.on('open', id => {
-  me.id = id; $('pid').textContent = id;
-  const h = location.hash.slice(1); if (h) { wantJoin = h; join(h); }
-});
-peer.on('connection', wire);
-peer.on('error', e => {
-  setStatus('PeerJS: ' + e.type);
-  if (e.type === 'peer-unavailable') { const m = /peer\s+(\S+)/.exec(e.message || ''); if (m) { dead.set(m[1], performance.now()); remotes.delete(m[1]); } }
-});
-peer.on('disconnected', () => { try { peer.reconnect(); } catch {} });   // lost the signalling server: re-register under the same ID
+
+/* Host side: 10-player cap (1 host + 9 clients). Slots are reserved when the connection arrives, not when it opens,
+   so two simultaneous arrivals can't both take the last slot. */
+function onIncoming(c) {
+  if (isPublicHost) {
+    if (!reserved.has(c.peer) && reserved.size >= MAX_PLAYERS - 1) {
+      c.on('open', () => {
+        try { c.send({ type:'ROOM_FULL', max:MAX_PLAYERS }); } catch {}
+        setTimeout(() => { try { c.close(); } catch {} }, 400);   // let the message flush, then close gracefully
+      });
+      return;                                                   // never wired: gets no roster and no state
+    }
+    reserved.set(c.peer, performance.now());
+  }
+  wire(c);
+}
+
+/* Client side */
+function onRoomFull() {
+  const msg = `Public Channel is full (${MAX_PLAYERS}/${MAX_PLAYERS}) — try again or start a Private Room!`;
+  toast(msg); setStatus(msg); addSys(msg);
+  publicMode = false; isPublicHost = false; migrating = false; wantJoin = '';
+  clearTimeout(claimTimer); claimTimer = 0;
+  for (const c of conns.values()) try { c.close(); } catch {}
+  remotes.clear(); updatePublicBadge();
+}
+function onPublicReconnect(m) {   // the new host tells us it took over the public ID
+  if (!publicMode) return;
+  if (typeof m.replaces === 'string') { remotes.delete(m.replaces); lastSeq.delete(m.replaces); dead.set(m.replaces, performance.now()); }
+  lastSeq.delete(PUBLIC_ID); join(PUBLIC_ID);
+}
+function notifySurvivors(ids, oldId) {
+  for (const sid of ids) {
+    if (reserved.size >= MAX_PLAYERS - 1) break;
+    reserved.set(sid, performance.now());
+    const c = peer.connect(sid, { reliable:true });
+    wire(c);
+    c.on('open', () => { try { c.send({ type:'PUBLIC_RECONNECT', id:PUBLIC_ID, replaces:oldId }); } catch {} });
+  }
+}
+
+/* (Re)create the PeerJS instance: fixedId = claim that ID, otherwise a random one. */
+function startPeer(fixedId, opts = {}) {
+  const gen = ++peerGen;
+  clearTimeout(claimTimer); claimTimer = 0;
+  if (peer) { try { peer.destroy(); } catch {} }
+  try { if (ghost) banishGhost(); } catch {}                   // the ghost is bound to the old peer ID (declared further down)
+  conns.clear(); pending.clear(); reserved.clear();
+  if (!opts.keep) { remotes.clear(); lastSeq.clear(); dead.clear(); }
+  isPublicHost = false; publicCount = 0; lostHostAt = 0; me.id = ''; $('pid').textContent = 'connecting…';
+  const p = peer = fixedId ? new Peer(fixedId) : new Peer();
+
+  p.on('open', id => {
+    if (gen !== peerGen) return;
+    me.id = id; $('pid').textContent = id;
+    const h = hashUsed ? '' : location.hash.slice(1); hashUsed = true;
+    if (publicMode) {
+      if (id === PUBLIC_ID) {
+        isPublicHost = true; migrating = false; claimTries = 0; unavail = 0;
+        setStatus('You are hosting the Public World. Waiting for players…');
+        if (opts.notify?.length) notifySurvivors(opts.notify, opts.oldId);
+      } else { wantJoin = PUBLIC_ID; join(PUBLIC_ID); }
+    } else if (h === PUBLIC_ID) { joinPublic(); return; }       // a #redm-public-lobby-1 link
+    else { if (h) wantJoin = h; if (wantJoin) join(wantJoin); }
+    updatePublicBadge();
+  });
+  p.on('connection', onIncoming);
+  p.on('error', e => {
+    if (gen !== peerGen) return;
+    if (e.type === 'unavailable-id' && fixedId) {                // a host is already active
+      if (migrating && ++claimTries <= 4) {                      // old host's ID may not be freed yet: retry
+        claimTimer = setTimeout(() => { claimTimer = 0; startPeer(fixedId, opts); }, 700);
+      } else {
+        const keep = migrating; migrating = false;
+        setStatus('Public host found. Joining…');
+        startPeer(undefined, { keep });                          // random ID; 'open' then joins PUBLIC_ID as a client
+      }
+      return;
+    }
+    setStatus('PeerJS: ' + e.type);
+    if (e.type === 'peer-unavailable') {
+      const m = /peer\s+(\S+)/.exec(e.message || '');
+      if (m) {
+        dead.set(m[1], performance.now()); remotes.delete(m[1]);
+        if (publicMode && !isPublicHost && m[1] === PUBLIC_ID) { // nobody answers on the public ID: try to become the host
+          if (++unavail <= 5) scheduleClaim();
+          else { toast('Could not reach the Public World. Try again later.'); leavePublic(); }
+        }
+      }
+    }
+  });
+  p.on('disconnected', () => { if (gen !== peerGen || p.destroyed) return; try { p.reconnect(); } catch {} });   // lost the signalling server: re-register under the same ID
+}
+
+/* Public host claim / migration */
+function scheduleClaim() {
+  if (claimTimer || isPublicHost) return;
+  const survivors = roster().filter(i => i !== me.id), oldId = me.id;
+  migrating = true; claimTries = 0;
+  setStatus('Public host lost. Taking over…');
+  claimTimer = setTimeout(() => {                              // ~500ms so the signalling server frees the old host's ID
+    claimTimer = 0; startPeer(PUBLIC_ID, { keep:true, notify:survivors, oldId });
+  }, 500);
+}
+function joinPublic() {
+  if (publicMode) return;
+  publicMode = true; migrating = false; claimTries = 0; unavail = 0; wantJoin = '';
+  setStatus('Joining Public World…');
+  startPeer(PUBLIC_ID);                                        // deterministic claim; falls back to client on unavailable-id
+}
+function leavePublic() { publicMode = false; migrating = false; wantJoin = ''; startPeer(); updatePublicBadge(); }
+$('publicBtn').onclick = () => publicMode ? leavePublic() : joinPublic();
 
 /* Host migration: everyone knows the roster (relayed packets). Host = lowest live Peer ID. If I lose all links,
-   the lowest ID waits for the others and everyone else reconnects to it, so the lobby survives a host crash. */
+   the lowest ID waits for the others and everyone else reconnects to it, so the lobby survives a host crash.
+   In the public world the elected peer re-claims redm-public-lobby-1 instead. */
 const roster = () => [me.id, ...remotes.keys()].filter(id => id === me.id || !dead.has(id)).sort();
 setInterval(() => {
   if (!me.id) return;
   const now = performance.now(); for (const [k, t] of dead) if (now - t > 30000) dead.delete(k);
-  if ([...conns.values()].some(c => c.open)) return;                       // still linked to someone
+  for (const [k, t] of reserved) if (!conns.has(k) && now - t > 15000) reserved.delete(k);   // connections that never opened
+  broadcastCount();
+  if ([...conns.values()].some(c => c.open)) { lostHostAt = 0; return; }                    // still linked to someone
+
+  if (publicMode) {
+    if (isPublicHost || migrating || claimTimer) return;
+    if (!lostHostAt) lostHostAt = now;
+    const elected = roster()[0] === me.id;                      // also true if I'm the only one left
+    if ((elected && now - lostHostAt >= 1500) || now - lostHostAt > 4000) return scheduleClaim();   // PeerJS arbitrates ties
+    return join(PUBLIC_ID);
+  }
+
   const others = roster().filter(i => i !== me.id);
   if (!others.length) { if (wantJoin) join(wantJoin); return; }            // nobody known: keep retrying the invite
   if (roster()[0] !== me.id) { setStatus('Host lost: reconnecting via ' + others[0].slice(0, 6) + '…'); join(others[0]); }
   else setStatus('You are the new host. Waiting for players to reconnect…');
 }, 2000);
+
+startPeer();   // boot with a random ID, as before
 $('copyBtn').onclick = async () => {
   const url = location.origin + location.pathname + '#' + me.id;
   try { await navigator.clipboard.writeText(url); setStatus('Invite link copied!'); } catch { prompt('Copy invite link:', url); }
 };
-$('joinBtn').onclick = () => join($('joinInput').value);
+$('joinBtn').onclick = () => {
+  const id = $('joinInput').value.trim();
+  if (publicMode) { leavePublic(); wantJoin = id; return; }   // joins once the fresh peer opens
+  join(id);
+};
 
 /* ---------- ghost / dummy player (test) ----------
    A genuine second PeerJS Peer created in this tab. It connects to our peer ID over a real
@@ -1089,6 +1246,7 @@ function renderPlayers() {
   $('count').textContent = 1 + remotes.size; renderHud();
   $('led').className = conns.size ? 'on' : '';
   $('ledText').textContent = conns.size ? conns.size + ' LINKED' : (me.id ? 'WAITING' : 'OFFLINE');
+  updatePublicBadge();
   let why = 'visible';
   if (!romLoaded || !ramOk) why = ghost ? 'test mode (no game data yet)' : (romLoaded ? 'no game data' : 'no ROM');
   else if (me.inBattle) why = 'hidden: you are in battle';
