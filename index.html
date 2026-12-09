@@ -91,6 +91,25 @@ button:disabled{opacity:.45;cursor:default;filter:none;transform:none}
 #pubBadge{border-color:var(--green);color:var(--green)}
 #pubBadge.full{border-color:var(--red);color:#ffb3ba}
 #toast{position:fixed;z-index:30;bottom:18px;left:50%;transform:translateX(-50%);max-width:min(480px,92vw);background:#f8f8f0;color:var(--ink);border:4px solid var(--red);border-radius:8px;padding:12px 14px;font-weight:bold;box-shadow:6px 6px 0 #000a}
+
+/* ---- layout refresh ---- */
+.toolbar{margin-top:18px;display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.tcard{margin-top:20px}
+.tcard .body{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center}
+.side .card h2{padding:9px 12px}
+#publicBtn{width:100%;padding:12px 10px;font-size:14px;letter-spacing:.5px}
+.or{text-align:center;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:2px;display:flex;align-items:center;gap:10px}
+.or::before,.or::after{content:"";flex:1;border-top:1px dashed #2c3470}
+.idrow{display:flex;gap:8px;align-items:stretch}.idrow .pid{flex:1;min-width:0;display:flex;align-items:center}.idrow button{white-space:nowrap}
+.two{display:grid;grid-template-columns:1fr 84px;gap:10px}
+details.sub{border-top:1px dashed #2c3470;padding-top:10px}
+details.sub summary{cursor:pointer;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:1px;list-style:none}
+details.sub summary::before{content:"▸ "}details.sub[open] summary::before{content:"▾ "}
+details.sub summary::-webkit-details-marker{display:none}
+.subBody{display:grid;gap:10px;margin-top:10px}
+#chatLog{height:clamp(240px,34vh,360px)}
+#players{max-height:170px}
+.readout{margin-top:20px;opacity:.85}
 </style>
 </head>
 <body>
@@ -119,43 +138,51 @@ button:disabled{opacity:.45;cursor:default;filter:none;transform:none}
           <span><kbd>Space</kbd> Start</span><span><kbd>Shift</kbd> Select</span><span><kbd>Enter</kbd> Chat</span><span><kbd>Tab</kbd> Hold: 3× speed</span>
         </div>
       </div>
+
+      <div class="toolbar">
+        <label class="btn blue">📂 Load ROM (.gb/.gbc)<input type="file" id="romInput" accept=".gb,.gbc" hidden></label>
+        <button id="clearBtn" class="red" hidden title="Remove the cached ROM from this browser (your save is kept)">Clear ROM</button>
+        <button id="muteBtn">🔊 Sound: On</button>
+      </div>
+
       <div id="status">Load your own Pokémon Red (US) ROM to begin.</div>
+
+      <div class="card tcard"><h2>TRAINER CARD</h2><div class="body"><div class="badges" id="badges"></div><div class="party" id="party"></div></div></div>
+
       <div class="readout"><div id="ramInfo">RAM: waiting for ROM…</div><div id="netInfo">net: …</div></div>
     </section>
 
     <aside class="side">
-      <div class="card"><h2>TRAINER</h2><div class="body">
-        <label class="field">Name<input type="text" id="nameInput" maxlength="12"></label>
-        <label class="field">Trainer colour<input type="color" id="colorInput"></label>
-        <div class="row">
-          <label class="btn blue">Load ROM (.gb/.gbc)<input type="file" id="romInput" accept=".gb,.gbc" hidden></label>
-          <button id="clearBtn" class="red" hidden title="Remove the cached ROM from this browser (your save is kept)">Clear ROM</button>
-          <button id="muteBtn">🔊 Sound: On</button>
+      <div class="card"><h2>MULTIPLAYER</h2><div class="body">
+        <button id="publicBtn" class="blue">🌍 Join Public World</button>
+        <div class="or">or play with friends</div>
+        <div class="field">Your Room ID
+          <div class="idrow"><div class="pid" id="pid">connecting…</div><button id="copyBtn" title="Copy an invite link to your room">📋 Copy link</button></div>
+        </div>
+        <div class="row"><input type="text" id="joinInput" placeholder="Friend's Peer ID"><button id="joinBtn" class="blue">Join Room</button></div>
+        <div class="row"><button id="ghostBtn" class="red" title="Spawns a second PeerJS peer in this tab that joins your room like a real player">👻 Summon Ghost</button></div>
+      </div></div>
+
+      <div class="card"><h2>CHAT</h2><div class="body">
+        <div id="chatLog" aria-live="polite"></div>
+        <div class="row"><input type="text" id="chatInput" maxlength="100" placeholder="Enter to focus · Enter sends · Esc cancels"><button id="sendBtn">Send</button></div>
+      </div></div>
+
+      <div class="card"><h2>ONLINE <span>(<span id="count">1</span>)</span></h2><div class="body"><ul id="players"></ul></div></div>
+
+      <div class="card"><h2>YOUR TRAINER</h2><div class="body">
+        <div class="two">
+          <label class="field">Name<input type="text" id="nameInput" maxlength="12"></label>
+          <label class="field">Colour<input type="color" id="colorInput"></label>
         </div>
         <div class="row">
           <button id="expBtn" title="Name, colour, ROM name + battery save">⬇ Export .redm</button>
           <label class="btn">⬆ Import .redm<input type="file" id="impInput" accept=".redm" hidden></label>
         </div>
-      </div></div>
-
-      <div class="card"><h2>TRAINER CARD</h2><div class="body"><div class="badges" id="badges"></div><div class="party" id="party"></div>
-        <div class="field">Custom skin<canvas id="skinPrev" width="96" height="16" title="Down / Up / Left stand, then Down / Up / Left walk"></canvas></div>
-        <div class="row"><label class="btn blue">Custom Skin (.png)<input type="file" id="skinInput" accept="image/png" hidden></label><button id="skinReset">Reset Skin</button><button id="skinTpl">Download 16×96 Template</button></div>
-      </div></div>
-
-      <div class="card"><h2>ROOM</h2><div class="body">
-        <div class="row"><button id="publicBtn" class="blue">🌍 Join Public World</button></div>
-        <div class="field">Your Room ID<div class="pid" id="pid">connecting…</div></div>
-        <div class="row"><button id="copyBtn">Copy Invite Link</button>
-          <button id="ghostBtn" class="red" title="Spawns a second PeerJS peer in this tab that joins your room like a real player">👻 Summon Ghost</button></div>
-        <div class="row"><input type="text" id="joinInput" placeholder="Friend's Peer ID"><button id="joinBtn" class="blue">Join Room</button></div>
-      </div></div>
-
-      <div class="card"><h2>ONLINE <span>(<span id="count">1</span>)</span></h2><div class="body"><ul id="players"></ul></div></div>
-
-      <div class="card"><h2>CHAT</h2><div class="body">
-        <div id="chatLog" aria-live="polite"></div>
-        <div class="row"><input type="text" id="chatInput" maxlength="100" placeholder="Enter to focus · Enter sends · Esc cancels"><button id="sendBtn">Send</button></div>
+        <details class="sub"><summary>Custom skin</summary><div class="subBody">
+          <canvas id="skinPrev" width="96" height="16" title="Down / Up / Left stand, then Down / Up / Left walk"></canvas>
+          <div class="row"><label class="btn blue">Custom Skin (.png)<input type="file" id="skinInput" accept="image/png" hidden></label><button id="skinReset">Reset Skin</button><button id="skinTpl">Download 16×96 Template</button></div>
+        </div></details>
       </div></div>
     </aside>
   </main>
@@ -514,7 +541,7 @@ function toast(msg, ms = 6000) {
 }
 
 function updatePublicBadge() {
-  const el = $('pubBadge'); $('publicBtn').textContent = publicMode ? '🚪 Leave Public World' : '🌍 Join Public World';
+  const el = $('pubBadge'); $('publicBtn').textContent = publicMode ? '🚪 Leave Public World' : '🌍 Join Public World'; $('publicBtn').className = publicMode ? 'red' : 'blue';
   if (!publicMode || !me.id) { el.hidden = true; return; }
   const n = Math.min(MAX_PLAYERS, isPublicHost ? 1 + conns.size : (publicCount || 1 + remotes.size));
   $('pubText').textContent = `Public World: ${n}/${MAX_PLAYERS}`;
