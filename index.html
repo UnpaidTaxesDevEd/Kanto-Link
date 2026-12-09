@@ -1260,30 +1260,74 @@ function label(c, cx, y, name, mod) {
   c.restore();
 }
 
-let lx = null, ly = null, lmap = -1, lastT = performance.now();
-const lerp = (a, b, dt) => a + (b - a) * Math.min(1, 1 - Math.exp(-dt / 50));   // ~95% in 150ms
+let lastT = performance.now();
+
+/* ---------- camera + remote motion ----------
+   The Game Boy scrolls the map at a constant speed (one 16px step ~ 16 frames) and WRAM only gives us whole tiles, at
+   most 30 times a second: 0xFF42/0xFF43 (SCY/SCX) are I/O registers outside the WRAM slice readRam() fetches, and
+   0xC103/0xC105 are step *direction* vectors, not scroll progress. So the sub-tile scroll is reconstructed:
+   when a poll sees the tile change, the camera moves linearly (no easing) to the new tile over one measured step time.
+   Everything in the overlay (remotes, labels) is drawn relative to that camera, so a player standing still stays pinned. */
+const STEP_MS = 267;           // default: 16 frames at 59.7 Hz = one walking step. Re-measured at runtime (bike, speed hacks).
+const EPS = 0.02;              // within 0.02 tile of the target = arrived
+const cam = { tx:null, ty:null, fx:0, fy:0, t0:0, t1:0, map:-1, stepMs:STEP_MS, lastStepAt:0, lastSampleAt:0 };
+const camAt = t => {           // camera position in tiles at time t
+  if (cam.tx === null) return [me.x, me.y];
+  if (t >= cam.t1) return [cam.tx, cam.ty];
+  const k = Math.max(0, (t - cam.t0) / (cam.t1 - cam.t0));
+  return [cam.fx + (cam.tx - cam.fx) * k, cam.fy + (cam.ty - cam.fy) * k];
+};
+function camSample(t) {        // called right after every RAM read, once me.map / me.x / me.y are fresh
+  const prevT = cam.lastSampleAt || t; cam.lastSampleAt = t;
+  if (cam.tx === null || cam.map !== me.map || Math.max(Math.abs(me.x - cam.tx), Math.abs(me.y - cam.ty)) > 3) {
+    cam.map = me.map; cam.fx = cam.tx = me.x; cam.fy = cam.ty = me.y; cam.t0 = cam.t1 = t; cam.lastStepAt = 0; return;   // load / warp / door: snap
+  }
+  const dist = Math.max(Math.abs(me.x - cam.tx), Math.abs(me.y - cam.ty));
+  if (!dist) return;                                           // no new tile: leave the running step (or the rest position) alone
+  const t0 = (prevT + t) / 2;                                  // the tile changed somewhere between the previous read and this one
+  const [cx, cy] = camAt(t0);
+  if (dist === 1 && cam.lastStepAt) { const gap = t0 - cam.lastStepAt; if (gap > 100 && gap < 450) cam.stepMs += (gap - cam.stepMs) * 0.2; }
+  cam.lastStepAt = t0; fastUntil = Math.max(fastUntil, t + 400);   // keep sampling fast while the player is walking
+  cam.fx = cx; cam.fy = cy; cam.tx = me.x; cam.ty = me.y; cam.t0 = t0; cam.t1 = t0 + cam.stepMs * dist;
+}
+
+/* A remote only "walks" while a tween between two tiles is running. Heartbeat packets repeat the same tile, so they never
+   start one; every tween ends by snapping exactly onto the tile, so an idle player has no drift and no walk frames. */
+function moveRemote(r, t) {
+  if (r.tx === undefined || r.twMap !== r.map || Math.max(Math.abs(r.x - r.rx), Math.abs(r.y - r.ry)) > 3) {   // first sight / map change / warp
+    r.rx = r.tx = r.x; r.ry = r.ty = r.y; r.twMap = r.map; r.t1 = 0; r.moving = false; r.stepMs = r.stepMs || STEP_MS; r.lastMoveAt = 0; return;
+  }
+  const dist = Math.max(Math.abs(r.x - r.tx), Math.abs(r.y - r.ty));
+  if (dist) {                                                  // a packet brought a new tile
+    if (dist === 1 && r.lastMoveAt) { const gap = t - r.lastMoveAt; if (gap > 100 && gap < 450) r.stepMs += (gap - r.stepMs) * 0.2; }
+    r.lastMoveAt = t; r.fx = r.rx; r.fy = r.ry; r.tx = r.x; r.ty = r.y; r.t0 = t; r.t1 = t + r.stepMs * dist;
+  }
+  if (t < r.t1) {
+    const k = (t - r.t0) / (r.t1 - r.t0);
+    r.rx = r.fx + (r.tx - r.fx) * k; r.ry = r.fy + (r.ty - r.fy) * k;
+  }
+  if (t >= r.t1 || (Math.abs(r.tx - r.rx) < EPS && Math.abs(r.ty - r.ry) < EPS)) { r.rx = r.tx; r.ry = r.ty; r.moving = false; }   // arrived: snap
+  else r.moving = true;
+}
 
 function drawOverlay(t, dt) {
   octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, 640, 576);
   octx.setTransform(4, 0, 0, 4, 0, 0); octx.imageSmoothingEnabled = false;   // sprites keep working in 160x144 coordinates
-  if (lx === null || lmap !== me.map || Math.abs(lx - me.x) > 3 || Math.abs(ly - me.y) > 3) { lx = me.x; ly = me.y; lmap = me.map; }
-  lx = lerp(lx, me.x, dt); ly = lerp(ly, me.y, dt);
+  const [lx, ly] = camAt(t);
   const testMode = !!ghost && !ramOk;   // no game data yet: still show the ghost so the connection can be tested
   const showRemote = (romLoaded && ramOk && !me.inBattle) || testMode;
   const list = [];
   for (const r of remotes.values()) {
     if (t - r.lastSeen > 7000) { remotes.delete(r.id); lastSeq.delete(r.id); addSys((r.name || 'A player') + ' left'); continue; }
-    if (Math.abs(r.rx - r.x) > 3 || Math.abs(r.ry - r.y) > 3) { r.rx = r.x; r.ry = r.y; }
-    r.rx = lerp(r.rx, r.x, dt); r.ry = lerp(r.ry, r.y, dt);
+    moveRemote(r, t);
     if (showRemote && r.map === me.map) list.push(r);
   }
   list.sort((a, b) => a.ry - b.ry);
   for (const r of list) {
-    const sx = 64 + (r.rx - lx) * 16, sy = 60 + (r.ry - ly) * 16;
+    const sx = Math.round(64 + (r.rx - lx) * 16), sy = Math.round(60 + (r.ry - ly) * 16);   // whole GB pixels, like the real scroll
     if (sx < -16 || sx > 160 || sy < -24 || sy > 144) continue;
-    const moving = Math.abs(r.x - r.rx) + Math.abs(r.y - r.ry) > 0.05;
-    sprite(octx, sx, sy, r.dir, r.color, r.inBattle !== 0, moving && (Math.floor(t / 120) % 2), r.skin);
-    label(octx, Math.round(sx + 8), Math.round(sy - 3), r.name, r.mod);
+    sprite(octx, sx, sy, r.dir, r.color, r.inBattle !== 0, r.moving, r.skin);
+    label(octx, sx + 8, sy - 3, r.name, r.mod);
     if (r.chat && t < (r.chatUntil || 0)) bubble(octx, sx + 8, sy - 8, r.chat);
   }
   if (me.chat && t < (me.chatUntil || 0) && romLoaded && !me.inBattle) bubble(octx, 72, 57, me.chat);   // my own bubble
@@ -1347,6 +1391,7 @@ async function poll() {
       ok = true;
       const g = r.get;
       me.map = g(0xD35E); me.y = g(0xD361); me.x = g(0xD362); me.dir = g(0xC109) & 0x0C; me.inBattle = g(0xD057) ? 1 : 0; ramFails = 0;
+      camSample(performance.now());
       me.badges = g(0xD356); me.pc = Math.min(6, g(0xD163)); me.lv = Array.from({ length: me.pc }, (_, i) => g(0xD18C + i * 0x2C));
       if (r.how !== lastHow) { lastHow = r.how; console.log('RAM source:', r.how); }
       ramInfo.textContent = `RAM ✓ [${r.how}] map 0x${me.map.toString(16).toUpperCase().padStart(2, '0')} (${mapName(me.map)}) x=${me.x} y=${me.y} dir=${me.dir} battle=${me.inBattle}`;
@@ -1359,8 +1404,14 @@ function frameTick() {
   const t = performance.now(), dt = Math.min(100, t - lastT); lastT = t;
   drawOverlay(t, dt);
 }
-// RAM reads + network broadcast throttled to 10 Hz so the WasmBoy worker queue isn't flooded.
-setInterval(async () => { await poll(); broadcast(false); }, 100);
+// RAM reads + network broadcast: 10 Hz idle, 30 Hz while walking (busy-guarded, so reads never overlap in the WasmBoy worker queue).
+let fastUntil = 0, lastPollAt = 0;
+addEventListener('keydown', () => { fastUntil = performance.now() + 1500; });   // start sampling fast before the first step is taken
+setInterval(async () => {
+  const now = performance.now();
+  if (now - lastPollAt < (now < fastUntil ? 30 : 100) - 5) return;   // 30 Hz while moving, 10 Hz when idle
+  lastPollAt = now; await poll(); broadcast(false);
+}, 33);
 // Tab switching: browsers stop requestAnimationFrame in hidden tabs, and WasmBoy's save-state read pauses/resumes
 // the core, so a pause that lands while hidden can leave the emulator stopped. Resume explicitly.
 async function resumeEmu() {
