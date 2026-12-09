@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <title>Pokémon Red Multiplayer Overworld</title>
-<link rel="icon" href="favicon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
@@ -255,7 +255,7 @@ async function startRom(buf, name) {
   booted = true;
   try {
     setStatus('Loading ROM…');
-    sramKey = keyOf(buf); romName = name;
+    sramKey = keyOf(buf); romName = name; loadRedSprite(buf);
     const imp = await kvGet('import');                       // save waiting from a .redm import
     if (imp) {
       if (!imp.romName || imp.romName === name || confirm(`The imported save is for "${imp.romName}". Use it with "${name}"?`)) await kvSet(sramKey, imp.sram);
@@ -828,8 +828,71 @@ setInterval(() => {                                             // partner gone?
 addEventListener('beforeunload', e => { if (T?.sentReady && !T.done) e.preventDefault(); });
 
 /* ---------- sprite + overlay drawing ---------- */
+/* Authentic trainer sprite, decoded at runtime from the ROM you load (nothing from the game is stored in this file).
+   Red/Blue US keep RedSprite in bank 5 at 0x4180, i.e. file offset 5 * 0x4000 + 0x180. 24 tiles, 16 bytes each:
+   six 16x16 frames of 4 tiles (TL, TR, BL, BR): down / up / left stand, then down / up / left walk. Right = left mirrored. */
+const RED_SPRITE = 5 * 0x4000 + 0x180, RED_BYTES = 24 * 16, OUTLINE = '#10142b';
+let redBytes = null; const sheets = new Map();
+
+// Game Boy 2bpp: each tile row is 2 bytes; bit 7 first, shade = low-plane bit + 2 * high-plane bit.
+// palette[shade] is a CSS colour, or null for transparent. Tiles are laid out `cols` per row, row-major.
+function decode2BPP(bytes, palette, cols = 2) {
+  const n = bytes.length >> 4, cv = document.createElement('canvas');
+  cv.width = cols * 8; cv.height = Math.ceil(n / cols) * 8;
+  const g = cv.getContext('2d');
+  for (let t = 0; t < n; t++) for (let y = 0; y < 8; y++) {
+    const lo = bytes[t * 16 + y * 2], hi = bytes[t * 16 + y * 2 + 1];
+    for (let x = 0; x < 8; x++) {
+      const col = palette[(lo >> (7 - x) & 1) | (hi >> (7 - x) & 1) << 1];
+      if (col) { g.fillStyle = col; g.fillRect((t % cols) * 8 + x, (t / cols | 0) * 8 + y, 1, 1); }
+    }
+  }
+  return cv;
+}
+const shadeAt = (b, f, x, y) => {                              // shade of pixel (x, y) in frame f of the raw 2bpp data
+  const t = f * 4 + (y >> 3) * 2 + (x >> 3), r = t * 16 + (y & 7) * 2;
+  return (b[r] >> (7 - (x & 7)) & 1) | (b[r + 1] >> (7 - (x & 7)) & 1) << 1;
+};
+// Accept only a Red/Blue header whose bytes decode to a trainer: standing/walking down and up frames must be
+// left-right symmetric and use all three visible shades. Any other ROM (or hack) keeps the built-in pixel sprite.
+function looksLikeRed(rom, b) {
+  if (rom.length < RED_SPRITE + RED_BYTES || String.fromCharCode(...rom.subarray(0x134, 0x13C)) !== 'POKEMON ') return false;
+  for (const f of [0, 1, 3, 4]) {
+    let hit = 0, ink = 0, seen = 0;
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 8; x++) {
+      const a = shadeAt(b, f, x, y); hit += a === shadeAt(b, f, 15 - x, y); ink += a > 0; seen |= 1 << a;
+    }
+    if (hit < 100 || ink < 40 || seen !== 15) return false;
+  }
+  return true;
+}
+function loadRedSprite(buf) {
+  redBytes = null; sheets.clear();
+  try {
+    const rom = new Uint8Array(buf), b = rom.slice(RED_SPRITE, RED_SPRITE + RED_BYTES);
+    if (looksLikeRed(rom, b)) redBytes = b;
+    console.log(redBytes ? 'RedSprite decoded from ROM' : 'ROM has no RedSprite at 0x' + RED_SPRITE.toString(16) + ': using built-in sprite');
+  } catch (err) { console.warn('sprite decode failed', err); }
+}
+// shade 0 transparent, 1 white, 2 the trainer's colour, 3 outline; one sheet per colour
+function sheetFor(color) {
+  let sh = sheets.get(color);
+  if (!sh) { if (sheets.size > 64) sheets.clear(); sheets.set(color, sh = decode2BPP(redBytes, [null, '#ffffff', color, OUTLINE])); }
+  return sh;
+}
 function sprite(c, x, y, dir, color, battle, step) {
   x = Math.round(x); y = Math.round(y); dir &= 12;
+  if (redBytes) {
+    const f = (dir === 12 ? 2 : dir >> 2) + (step ? 3 : 0);     // dir 0 down, 4 up, 8 left, 12 right (uses left's frames)
+    let flip = dir === 12;
+    if (step && dir < 8 && Math.floor(performance.now() / 240) % 2) flip = true;   // walk frames alternate feet
+    c.save(); if (flip) { c.translate(x + 16, y); c.scale(-1, 1); c.drawImage(sheetFor(color), 0, f * 16, 16, 16, 0, 0, 16, 16); }
+    else c.drawImage(sheetFor(color), 0, f * 16, 16, 16, x, y, 16, 16);
+    c.restore();
+  } else simpleSprite(c, x, y, dir, color, step);
+  if (battle) { c.fillStyle = '#000'; c.fillRect(x + 11, y - 6, 5, 7); c.fillStyle = '#e43b44'; c.fillRect(x + 12, y - 5, 3, 5); c.fillStyle = '#fff'; c.fillRect(x + 13, y - 4, 1, 3); c.fillRect(x + 13, y, 1, 1); }
+}
+function simpleSprite(c, x, y, dir, color, step) {            // fallback: plain pixel trainer
   const R = (a, b, w, hh, f) => { c.fillStyle = f; c.fillRect(x + a, y + b, w, hh); };
   const hat = color, shirt = color, skin = '#f8c89c', pants = '#2b3a67';
   R(3,1,10,9,'#000'); R(2,9,12,5,'#000'); R(3,13,10,3,'#000');           // outline
@@ -845,7 +908,6 @@ function sprite(c, x, y, dir, color, battle, step) {
   R(4,13,3,2,pants); R(9,13,3,2,pants);                                // legs
   R(4,15,3,1,'#000'); R(9,15,3,1,'#000');
   if (step) { R(4,13,3,1,'#000'); R(9,14,3,1,'#000'); }
-  if (battle) { R(11,-6,5,7,'#000'); R(12,-5,3,5,'#e43b44'); R(13,-4,1,3,'#fff'); R(13,0,1,1,'#fff'); }
 }
 // Text is drawn in real canvas pixels (identity transform, 4x the Game Boy grid), so it stays sharp.
 // cx / y / bottom are given in Game Boy pixels and converted here.
