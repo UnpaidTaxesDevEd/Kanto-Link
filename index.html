@@ -488,7 +488,7 @@ async function readRam() {
 }
 
 /* ---------- multiplayer state ---------- */
-const me = { id:'', name:'', map:0, x:0, y:0, dir:0, inBattle:0, chat:'', chatExpires:0, cid:0, color:'', skin:'', badges:0, pc:0, lv:[], isModded:false };
+const me = { id:'', name:'', map:0, x:0, y:0, dir:0, inBattle:0, chat:'', chatExpires:0, cid:0, color:'', skin:'', badges:0, pc:0, lv:[], isModded:false, vx:0, vy:0 };
 kvGet('modded').then(r => { if (r?.on && !booted) me.isModded = true; }).catch(() => {});   // badge shows before a ROM is loaded
 const remotes = new Map();     // id -> {pkt..., rx, ry, lastSeen, chatUntil}
 const lastSeq = new Map();     // origin id -> highest seq seen (dedupe)
@@ -1265,30 +1265,50 @@ let lastT = performance.now();
 /* ---------- camera + remote motion ----------
    The Game Boy scrolls the map at a constant speed (one 16px step ~ 16 frames) and WRAM only gives us whole tiles, at
    most 30 times a second: 0xFF42/0xFF43 (SCY/SCX) are I/O registers outside the WRAM slice readRam() fetches, and
-   0xC103/0xC105 are step *direction* vectors, not scroll progress. So the sub-tile scroll is reconstructed:
-   when a poll sees the tile change, the camera moves linearly (no easing) to the new tile over one measured step time.
+   0xC103/0xC105 are step *direction* vectors (zero at rest, set for the whole step), not scroll progress. So the sub-tile
+   scroll is reconstructed: a step vector appearing starts a linear glide (no easing) toward the next tile over one measured
+   step time. Red updates D361/D362 when a step ENDS (AdvancePlayerSprite); if a ROM/hack updates them at the START instead,
+   the same code copes (see camSample). With no step vector at all it falls back to gliding after the tile changes.
    Everything in the overlay (remotes, labels) is drawn relative to that camera, so a player standing still stays pinned. */
 const STEP_MS = 267;           // default: 16 frames at 59.7 Hz = one walking step. Re-measured at runtime (bike, speed hacks).
 const EPS = 0.02;              // within 0.02 tile of the target = arrived
-const cam = { tx:null, ty:null, fx:0, fy:0, t0:0, t1:0, map:-1, stepMs:STEP_MS, lastStepAt:0, lastSampleAt:0 };
+const cam = { tx:null, ty:null, cx:0, cy:0, fx:0, fy:0, t0:0, t1:0, live:false, wasStep:false, vx:0, vy:0, map:-1,
+              stepMs:STEP_MS, lastSampleAt:0, hits:0, miss:0, legacy:0 };
 const camAt = t => {           // camera position in tiles at time t
   if (cam.tx === null) return [me.x, me.y];
   if (t >= cam.t1) return [cam.tx, cam.ty];
   const k = Math.max(0, (t - cam.t0) / (cam.t1 - cam.t0));
   return [cam.fx + (cam.tx - cam.fx) * k, cam.fy + (cam.ty - cam.fy) * k];
 };
-function camSample(t) {        // called right after every RAM read, once me.map / me.x / me.y are fresh
-  const prevT = cam.lastSampleAt || t; cam.lastSampleAt = t;
-  if (cam.tx === null || cam.map !== me.map || Math.max(Math.abs(me.x - cam.tx), Math.abs(me.y - cam.ty)) > 3) {
-    cam.map = me.map; cam.fx = cam.tx = me.x; cam.fy = cam.ty = me.y; cam.t0 = cam.t1 = t; cam.lastStepAt = 0; return;   // load / warp / door: snap
+const camBegin = (t0, tx, ty) => {   // glide from wherever the camera is now to (tx, ty) over one step
+  const [x, y] = camAt(t0); cam.fx = x; cam.fy = y; cam.tx = tx; cam.ty = ty; cam.t0 = t0; cam.t1 = t0 + cam.stepMs; cam.live = true;
+};
+const camRest = (t, x, y) => { cam.fx = cam.tx = x; cam.fy = cam.ty = y; cam.t0 = cam.t1 = t; cam.live = false; };
+function camSample(t) {        // called right after every RAM read, once me.map / x / y / vx / vy are fresh
+  const prevT = cam.lastSampleAt || t, tm = (prevT + t) / 2; cam.lastSampleAt = t;   // events happened somewhere between two reads
+  const vx = me.vx | 0, vy = me.vy | 0, stepping = !!(vx || vy);
+  const rising = stepping && (!cam.wasStep || vx !== cam.vx || vy !== cam.vy);
+  cam.wasStep = stepping; cam.vx = vx; cam.vy = vy;
+  if (cam.tx === null || cam.map !== me.map || Math.max(Math.abs(me.x - cam.cx), Math.abs(me.y - cam.cy)) > 3) {   // load / warp / door: snap
+    cam.map = me.map; cam.cx = me.x; cam.cy = me.y; camRest(t, me.x, me.y); return;
   }
-  const dist = Math.max(Math.abs(me.x - cam.tx), Math.abs(me.y - cam.ty));
-  if (!dist) return;                                           // no new tile: leave the running step (or the rest position) alone
-  const t0 = (prevT + t) / 2;                                  // the tile changed somewhere between the previous read and this one
-  const [cx, cy] = camAt(t0);
-  if (dist === 1 && cam.lastStepAt) { const gap = t0 - cam.lastStepAt; if (gap > 100 && gap < 450) cam.stepMs += (gap - cam.stepMs) * 0.2; }
-  cam.lastStepAt = t0; fastUntil = Math.max(fastUntil, t + 400);   // keep sampling fast while the player is walking
-  cam.fx = cx; cam.fy = cy; cam.tx = me.x; cam.ty = me.y; cam.t0 = t0; cam.t1 = t0 + cam.stepMs * dist;
+  if (me.x !== cam.cx || me.y !== cam.cy) {                    // the game's tile coordinates changed
+    cam.cx = me.x; cam.cy = me.y; fastUntil = Math.max(fastUntil, t + 400);
+    const caughtUp = me.x === cam.tx && me.y === cam.ty;                                  // coordinates reached the glide's target
+    const nextTile = stepping && me.x === cam.tx + vx && me.y === cam.ty + vy;           // coordinates already point one tile further
+    if (caughtUp || nextTile) {
+      if (cam.live) { cam.hits++; const d = tm - cam.t0; if (d > 100 && d < 450) cam.stepMs += (d - cam.stepMs) * 0.2; }   // measured step time
+      camRest(tm, cam.tx, cam.ty);                             // the previous step is over: camera sits exactly on its tile
+      if (nextTile) camBegin(tm, me.x, me.y);                  // coordinates change when a step STARTS
+      else if (stepping) camBegin(tm, cam.tx + vx, cam.ty + vy);   // coordinates change when a step ENDS (Red) and the next one begins at once
+    } else if (!stepping) { cam.legacy++; camBegin(tm, me.x, me.y); }   // no step vector seen: glide after the fact (old behaviour)
+    else { camRest(t, me.x, me.y); }                           // inconsistent: resync
+  } else if (rising && !cam.live) {                            // a step began and the coordinates have not moved yet
+    camBegin(tm, cam.tx + vx, cam.ty + vy); fastUntil = Math.max(fastUntil, t + 400);
+  }
+  if (cam.live && (cam.cx !== cam.tx || cam.cy !== cam.ty)) {  // a glide the coordinates have not confirmed
+    if ((!stepping && t < cam.t1 - cam.stepMs * 0.4) || t > cam.t1 + 120) { cam.miss++; camRest(t, cam.cx, cam.cy); }   // not a real step (bump / blip): back to the tile
+  } else if (cam.live && t > cam.t1) cam.live = false;
 }
 
 /* A remote only "walks" while a tween between two tiles is running. Heartbeat packets repeat the same tile, so they never
@@ -1376,7 +1396,7 @@ function renderPlayers() {
   if (!romLoaded || !ramOk) why = ghost ? 'test mode (no game data yet)' : (romLoaded ? 'no game data' : 'no ROM');
   else if (me.inBattle) why = 'hidden: you are in battle';
   const gs = ghost ? (ghost.conn && ghost.conn.open ? 'ghost linked' : 'ghost connecting…') : 'no ghost';
-  $('netInfo').textContent = `net: ${conns.size} conn · ${remotes.size} remote · ${gs} · overlay ${why} · host ${roster()[0] === me.id ? 'you' : (roster()[0] || '').slice(0, 6)}`;
+  $('netInfo').textContent = `net: ${conns.size} conn · ${remotes.size} remote · ${gs} · overlay ${why} · host ${roster()[0] === me.id ? 'you' : (roster()[0] || '').slice(0, 6)} · cam ${cam.hits}✓ ${cam.miss}✗ ${cam.legacy}fb ${Math.round(cam.stepMs)}ms`;
 }
 setInterval(renderPlayers, 500);
 
@@ -1390,7 +1410,7 @@ async function poll() {
     if (r) {
       ok = true;
       const g = r.get;
-      me.map = g(0xD35E); me.y = g(0xD361); me.x = g(0xD362); me.dir = g(0xC109) & 0x0C; me.inBattle = g(0xD057) ? 1 : 0; ramFails = 0;
+      me.map = g(0xD35E); me.y = g(0xD361); me.x = g(0xD362); me.dir = g(0xC109) & 0x0C; me.vy = Math.sign(g(0xC103) << 24 >> 24); me.vx = Math.sign(g(0xC105) << 24 >> 24); me.inBattle = g(0xD057) ? 1 : 0; ramFails = 0;
       camSample(performance.now());
       me.badges = g(0xD356); me.pc = Math.min(6, g(0xD163)); me.lv = Array.from({ length: me.pc }, (_, i) => g(0xD18C + i * 0x2C));
       if (r.how !== lastHow) { lastHow = r.how; console.log('RAM source:', r.how); }
