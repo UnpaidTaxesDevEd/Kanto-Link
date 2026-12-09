@@ -1,4 +1,4 @@
-# ▶ RedM — Pokémon Red Browser Multiplayer Overworld
+# ▶ Kanto Link — Pokémon Red Browser Multiplayer Overworld
 
 A serverless, browser-based multiplayer overworld experience for **Pokémon Red (US)** powered by WebAssembly emulation (**WasmBoy**) and peer-to-peer WebRTC networking (**PeerJS**).
 
