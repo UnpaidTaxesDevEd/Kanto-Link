@@ -1273,7 +1273,7 @@ let lastT = performance.now();
 const STEP_MS = 267;           // default: 16 frames at 59.7 Hz = one walking step. Re-measured at runtime (bike, speed hacks).
 const EPS = 0.02;              // within 0.02 tile of the target = arrived
 const cam = { tx:null, ty:null, cx:0, cy:0, fx:0, fy:0, t0:0, t1:0, live:false, wasStep:false, vx:0, vy:0, map:-1,
-              stepMs:STEP_MS, lastSampleAt:0, hits:0, miss:0, legacy:0 };
+              stepMs:STEP_MS, lastSampleAt:0, hits:0, miss:0, legacy:0, epoch:0 };
 const camAt = t => {           // camera position in tiles at time t
   if (cam.tx === null) return [me.x, me.y];
   if (t >= cam.t1) return [cam.tx, cam.ty];
@@ -1290,7 +1290,7 @@ function camSample(t) {        // called right after every RAM read, once me.map
   const rising = stepping && (!cam.wasStep || vx !== cam.vx || vy !== cam.vy);
   cam.wasStep = stepping; cam.vx = vx; cam.vy = vy;
   if (cam.tx === null || cam.map !== me.map || Math.max(Math.abs(me.x - cam.cx), Math.abs(me.y - cam.cy)) > 3) {   // load / warp / door: snap
-    cam.map = me.map; cam.cx = me.x; cam.cy = me.y; camRest(t, me.x, me.y); return;
+    cam.map = me.map; cam.cx = me.x; cam.cy = me.y; camRest(t, me.x, me.y); cam.epoch++; return;
   }
   if (me.x !== cam.cx || me.y !== cam.cy) {                    // the game's tile coordinates changed
     cam.cx = me.x; cam.cy = me.y; fastUntil = Math.max(fastUntil, t + 400);
@@ -1302,13 +1302,87 @@ function camSample(t) {        // called right after every RAM read, once me.map
       if (nextTile) camBegin(tm, me.x, me.y);                  // coordinates change when a step STARTS
       else if (stepping) camBegin(tm, cam.tx + vx, cam.ty + vy);   // coordinates change when a step ENDS (Red) and the next one begins at once
     } else if (!stepping) { cam.legacy++; camBegin(tm, me.x, me.y); }   // no step vector seen: glide after the fact (old behaviour)
-    else { camRest(t, me.x, me.y); }                           // inconsistent: resync
+    else { camRest(t, me.x, me.y); cam.epoch++; }              // inconsistent: resync
   } else if (rising && !cam.live) {                            // a step began and the coordinates have not moved yet
     camBegin(tm, cam.tx + vx, cam.ty + vy); fastUntil = Math.max(fastUntil, t + 400);
   }
   if (cam.live && (cam.cx !== cam.tx || cam.cy !== cam.ty)) {  // a glide the coordinates have not confirmed
     if ((!stepping && t < cam.t1 - cam.stepMs * 0.4) || t > cam.t1 + 120) { cam.miss++; camRest(t, cam.cx, cam.cy); }   // not a real step (bump / blip): back to the tile
   } else if (cam.live && t > cam.t1) cam.live = false;
+}
+
+/* ---------- scroll sensor: measure the real scroll from the pixels on screen ----------
+   Every new picture on the Game Boy canvas is compared with the previous one. If the picture moved by (sx, sy) pixels the
+   camera moved by exactly that, in the same frame the player sees it, so nothing depends on RAM timing. While a step is in
+   progress only that step's direction is tried. Flat scenes (nothing to latch onto) fall back to the RAM glide above, and
+   whenever the player is at rest the camera is snapped to the exact tile. */
+const SENSE = { ok:true, ctx:null, prev:new Uint8Array(23040), cur:new Uint8Array(23040), have:false, calm:9, zeros:0,
+                mx:0, my:0, ax:0, ay:0, steps:0, sure:0, dev:0, devN:0, snaps:0, snapErr:0 };
+const C = { x:null, y:null, epoch:-1 };      // camera in world pixels (tile * 16): what the overlay is drawn against
+const SHIFTS = []; for (let n = 1; n <= 4; n++) SHIFTS.push([n, 0], [-n, 0], [0, n], [0, -n]);
+function senseGrab() {                       // 'new' | 'dup' (same picture as last time) | 'off' (cannot read pixels)
+  try {
+    if (!SENSE.ctx) SENSE.ctx = gbCanvas.getContext('2d');
+    const d = SENSE.ctx.getImageData(0, 0, 160, 144).data, c = SENSE.cur, p = SENSE.prev;
+    let same = SENSE.have, any = 0;
+    for (let i = 1, j = 0; j < 23040; i += 4, j++) { const v = d[i]; if (same && v !== p[j]) same = false; c[j] = v; any |= v; }   // green channel separates the 4 DMG shades
+    SENSE.zeros = any ? 0 : SENSE.zeros + 1;
+    if (SENSE.zeros > 120) { SENSE.ok = false; return 'off'; }                       // canvas reads back blank: sensor unusable
+    return same ? 'dup' : 'new';
+  } catch (err) { SENSE.ok = false; console.warn('scroll sensor off:', err); return 'off'; }
+}
+const sad = (a, b, sx, sy) => {              // how different a is from b shifted by (sx, sy), over the map area (player box excluded)
+  let sum = 0;
+  for (let y = 6; y < 138; y += 2) {
+    const ro = y * 160, bo = (y + sy) * 160 + sx;
+    for (let x = 6; x < 154; x += 2) {
+      if (x >= 52 && x < 92 && y >= 48 && y < 88) continue;
+      const d = a[ro + x] - b[bo + x]; sum += d < 0 ? -d : d;
+    }
+  }
+  return sum;
+};
+function senseShift(vx, vy) {                // -> [sx, sy] (sure), [0, 0] (sure: nothing moved), or null (cannot tell)
+  const a = SENSE.cur, b = SENSE.prev, s0 = sad(a, b, 0, 0);
+  if (s0 < 3000) return sad(a, a, 1, 0) + sad(a, a, 0, 1) > 3000 ? [0, 0] : null;  // same picture: nothing moved, unless the scene is too flat to tell
+  let best = Infinity, second = Infinity, bs = null;
+  for (const sh of SHIFTS) {
+    if ((vx || vy) && (Math.sign(sh[0]) !== vx || Math.sign(sh[1]) !== vy)) continue;
+    const v = sad(a, b, sh[0], sh[1]);
+    if (v < best) { second = best; best = v; bs = sh; } else if (v < second) second = v;
+  }
+  if (!bs || best >= s0 * 0.5) return [0, 0];                // nothing explains the change as a scroll (sprites animating, etc.)
+  return best < second * 0.8 ? bs : null;                    // a clear, unique match, or too ambiguous to trust
+}
+function camPxUpdate(t) {                    // once per drawn frame, before anything is placed
+  const [mx, my] = camAt(t), px = mx * 16, py = my * 16;     // the RAM glide, in pixels
+  const stepping = cam.wasStep, atRest = !stepping && !cam.live, armed = !atRest || t < fastUntil;
+  if (C.x === null || C.epoch !== cam.epoch) { C.x = px; C.y = py; C.epoch = cam.epoch; SENSE.have = false; SENSE.calm = 9; SENSE.mx = px; SENSE.my = py; SENSE.ax = SENSE.ay = 0; }
+  const g = SENSE.ok ? senseGrab() : 'off';
+  if (g === 'off') { C.x = px; C.y = py; return; }
+  const snap = () => {                                       // at rest by RAM and the picture is calm: pin to the exact tile, discarding drift
+    if (atRest && SENSE.calm >= 4) { if (C.x !== px || C.y !== py) { SENSE.snapErr += Math.abs(C.x - px) + Math.abs(C.y - py); SENSE.snaps++; } C.x = px; C.y = py; }
+  };
+  SENSE.ax += px - SENSE.mx; SENSE.ay += py - SENSE.my; SENSE.mx = px; SENSE.my = py;   // RAM glide movement since the last new picture
+  const flat = () => sad(SENSE.cur, SENSE.cur, 1, 0) + sad(SENSE.cur, SENSE.cur, 0, 1) <= 3000;
+  if (g === 'dup') {                                         // same picture as last time
+    if (stepping && SENSE.have && flat()) { C.x += SENSE.ax; C.y += SENSE.ay; SENSE.ax = SENSE.ay = 0; SENSE.calm = 0; }   // flat scene: cannot see motion, follow the glide
+    else if (atRest) { SENSE.calm++; snap(); }
+    return;
+  }
+  const had = SENSE.have; SENSE.have = true;
+  const sh = had ? (armed ? senseShift(stepping ? cam.vx : 0, stepping ? cam.vy : 0) : [0, 0]) : [0, 0];
+  [SENSE.prev, SENSE.cur] = [SENSE.cur, SENSE.prev];
+  if (!had) { SENSE.ax = SENSE.ay = 0; return; }
+  if (stepping) SENSE.steps++;
+  if (sh === null) {                                         // cannot tell
+    if (stepping) { C.x += SENSE.ax; C.y += SENSE.ay; SENSE.calm = 0; } else SENSE.calm++;
+  } else if (sh[0] || sh[1]) {
+    C.x += sh[0]; C.y += sh[1]; SENSE.calm = 0;
+    if (stepping) { SENSE.sure++; SENSE.dev += Math.abs(C.x - px) + Math.abs(C.y - py); SENSE.devN++; }   // how far off the RAM glide was
+  } else SENSE.calm++;
+  SENSE.ax = SENSE.ay = 0;
+  snap();
 }
 
 /* A remote only "walks" while a tween between two tiles is running. Heartbeat packets repeat the same tile, so they never
@@ -1333,7 +1407,8 @@ function moveRemote(r, t) {
 function drawOverlay(t, dt) {
   octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, 640, 576);
   octx.setTransform(4, 0, 0, 4, 0, 0); octx.imageSmoothingEnabled = false;   // sprites keep working in 160x144 coordinates
-  const [lx, ly] = camAt(t);
+  camPxUpdate(t);
+  const lx = C.x / 16, ly = C.y / 16;
   const testMode = !!ghost && !ramOk;   // no game data yet: still show the ghost so the connection can be tested
   const showRemote = (romLoaded && ramOk && !me.inBattle) || testMode;
   const list = [];
@@ -1396,7 +1471,7 @@ function renderPlayers() {
   if (!romLoaded || !ramOk) why = ghost ? 'test mode (no game data yet)' : (romLoaded ? 'no game data' : 'no ROM');
   else if (me.inBattle) why = 'hidden: you are in battle';
   const gs = ghost ? (ghost.conn && ghost.conn.open ? 'ghost linked' : 'ghost connecting…') : 'no ghost';
-  $('netInfo').textContent = `net: ${conns.size} conn · ${remotes.size} remote · ${gs} · overlay ${why} · host ${roster()[0] === me.id ? 'you' : (roster()[0] || '').slice(0, 6)} · cam ${cam.hits}✓ ${cam.miss}✗ ${cam.legacy}fb ${Math.round(cam.stepMs)}ms`;
+  $('netInfo').textContent = `net: ${conns.size} conn · ${remotes.size} remote · ${gs} · overlay ${why} · host ${roster()[0] === me.id ? 'you' : (roster()[0] || '').slice(0, 6)} · cam ${cam.hits}✓ ${cam.miss}✗ ${cam.legacy}fb ${Math.round(cam.stepMs)}ms · scroll ${SENSE.ok ? (SENSE.steps ? Math.round(100 * SENSE.sure / SENSE.steps) + '% sure' : 'ready') : 'OFF'} · RAM model off ${SENSE.devN ? (SENSE.dev / SENSE.devN).toFixed(1) : '-'}px · snap ${SENSE.snaps ? (SENSE.snapErr / SENSE.snaps).toFixed(1) : '-'}px`;
 }
 setInterval(renderPlayers, 500);
 
