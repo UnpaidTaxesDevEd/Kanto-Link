@@ -1317,9 +1317,9 @@ function camSample(t) {        // called right after every RAM read, once me.map
    progress only that step's direction is tried. Flat scenes (nothing to latch onto) fall back to the RAM glide above, and
    whenever the player is at rest the camera is snapped to the exact tile. */
 const SENSE = { ok:true, ctx:null, prev:new Uint8Array(23040), cur:new Uint8Array(23040), have:false, calm:9, zeros:0,
-                mx:0, my:0, ax:0, ay:0, steps:0, sure:0, dev:0, devN:0, snaps:0, snapErr:0 };
+                mx:0, my:0, ax:0, ay:0, tot:0, dtp:16.7, lastPic:0, steps:0, sure:0, dev:0, devN:0, snaps:0, snapErr:0 };
 const C = { x:null, y:null, epoch:-1 };      // camera in world pixels (tile * 16): what the overlay is drawn against
-const SHIFTS = []; for (let n = 1; n <= 4; n++) SHIFTS.push([n, 0], [-n, 0], [0, n], [0, -n]);
+const SHIFTS = []; for (let n = 1; n <= 16; n++) SHIFTS.push([n, 0], [-n, 0], [0, n], [0, -n]);
 function senseGrab() {                       // 'new' | 'dup' (same picture as last time) | 'off' (cannot read pixels)
   try {
     if (!SENSE.ctx) SENSE.ctx = gbCanvas.getContext('2d');
@@ -1333,27 +1333,31 @@ function senseGrab() {                       // 'new' | 'dup' (same picture as l
 }
 const sad = (a, b, sx, sy) => {              // how different a is from b shifted by (sx, sy), over the map area (player box excluded)
   let sum = 0;
-  for (let y = 6; y < 138; y += 2) {
+  for (let y = 16; y < 128; y += 2) {
     const ro = y * 160, bo = (y + sy) * 160 + sx;
-    for (let x = 6; x < 154; x += 2) {
+    for (let x = 16; x < 144; x += 2) {
       if (x >= 52 && x < 92 && y >= 48 && y < 88) continue;
       const d = a[ro + x] - b[bo + x]; sum += d < 0 ? -d : d;
     }
   }
   return sum;
 };
-function senseShift(vx, vy) {                // -> [sx, sy] (sure), [0, 0] (sure: nothing moved), or null (cannot tell)
-  const a = SENSE.cur, b = SENSE.prev, s0 = sad(a, b, 0, 0);
-  if (s0 < 3000) return sad(a, a, 1, 0) + sad(a, a, 0, 1) > 3000 ? [0, 0] : null;  // same picture: nothing moved, unless the scene is too flat to tell
-  let best = Infinity, second = Infinity, bs = null;
-  for (const sh of SHIFTS) {
-    if ((vx || vy) && (Math.sign(sh[0]) !== vx || Math.sign(sh[1]) !== vy)) continue;
-    const v = sad(a, b, sh[0], sh[1]);
-    if (v < best) { second = best; best = v; bs = sh; } else if (v < second) second = v;
+function senseShift(vx, vy, ex, ey) {      // ex, ey: how far the RAM glide says the camera moved since the last picture
+  const a = SENSE.cur, b = SENSE.prev, stepping = !!(vx || vy), s0 = sad(a, b, 0, 0);
+  if (s0 < 3000) return sad(a, a, 1, 0) + sad(a, a, 0, 1) > 3000 ? [0, 0] : null;   // same picture: nothing moved, unless the scene is too flat to tell
+  const list = []; let best = Infinity;
+  for (const sh of SHIFTS) {                                  // while stepping: that step's direction, up to a tile per picture; otherwise small moves
+    if (stepping ? (Math.sign(sh[0]) !== vx || Math.sign(sh[1]) !== vy) : (Math.abs(sh[0]) + Math.abs(sh[1]) > 4)) continue;
+    const v = sad(a, b, sh[0], sh[1]); list.push([sh, v]); if (v < best) best = v;
   }
-  if (!bs || best >= s0 * 0.5) return [0, 0];                // nothing explains the change as a scroll (sprites animating, etc.)
-  return best < second * 0.8 ? bs : null;                    // a clear, unique match, or too ambiguous to trust
+  if (best >= s0 * 0.5) return stepping ? null : [0, 0];     // nothing explains the change as a scroll
+  let pick = null, dist = Infinity, n = 0;
+  for (const [sh, v] of list) if (v <= best * 1.25 + 300) {  // repeating tiles make several shifts look alike: take the one nearest the glide
+    n++; const e = Math.abs(sh[0] - ex) + Math.abs(sh[1] - ey); if (e < dist) { dist = e; pick = sh; }
+  }
+  return (n === 1 || dist <= 4) ? pick : null;               // ambiguous and the glide does not settle it: don't guess
 }
+
 function camPxUpdate(t) {                    // once per drawn frame, before anything is placed
   const [mx, my] = camAt(t), px = mx * 16, py = my * 16;     // the RAM glide, in pixels
   const stepping = cam.wasStep, atRest = !stepping && !cam.live, armed = !atRest || t < fastUntil;
@@ -1371,7 +1375,8 @@ function camPxUpdate(t) {                    // once per drawn frame, before any
     return;
   }
   const had = SENSE.have; SENSE.have = true;
-  const sh = had ? (armed ? senseShift(stepping ? cam.vx : 0, stepping ? cam.vy : 0) : [0, 0]) : [0, 0];
+  { const d = t - SENSE.lastPic; SENSE.lastPic = t; if (d < 500) SENSE.dtp += (d - SENSE.dtp) * 0.05; }
+  const sh = had ? (armed ? senseShift(stepping ? cam.vx : 0, stepping ? cam.vy : 0, SENSE.ax, SENSE.ay) : [0, 0]) : [0, 0];
   [SENSE.prev, SENSE.cur] = [SENSE.cur, SENSE.prev];
   if (!had) { SENSE.ax = SENSE.ay = 0; return; }
   if (stepping) SENSE.steps++;
@@ -1379,7 +1384,7 @@ function camPxUpdate(t) {                    // once per drawn frame, before any
     if (stepping) { C.x += SENSE.ax; C.y += SENSE.ay; SENSE.calm = 0; } else SENSE.calm++;
   } else if (sh[0] || sh[1]) {
     C.x += sh[0]; C.y += sh[1]; SENSE.calm = 0;
-    if (stepping) { SENSE.sure++; SENSE.dev += Math.abs(C.x - px) + Math.abs(C.y - py); SENSE.devN++; }   // how far off the RAM glide was
+    if (stepping) { SENSE.sure++; SENSE.tot += Math.abs(sh[0]) + Math.abs(sh[1]); SENSE.dev += Math.abs(C.x - px) + Math.abs(C.y - py); SENSE.devN++; }   // how far off the RAM glide was
   } else SENSE.calm++;
   SENSE.ax = SENSE.ay = 0;
   snap();
@@ -1471,7 +1476,7 @@ function renderPlayers() {
   if (!romLoaded || !ramOk) why = ghost ? 'test mode (no game data yet)' : (romLoaded ? 'no game data' : 'no ROM');
   else if (me.inBattle) why = 'hidden: you are in battle';
   const gs = ghost ? (ghost.conn && ghost.conn.open ? 'ghost linked' : 'ghost connecting…') : 'no ghost';
-  $('netInfo').textContent = `net: ${conns.size} conn · ${remotes.size} remote · ${gs} · overlay ${why} · host ${roster()[0] === me.id ? 'you' : (roster()[0] || '').slice(0, 6)} · cam ${cam.hits}✓ ${cam.miss}✗ ${cam.legacy}fb ${Math.round(cam.stepMs)}ms · scroll ${SENSE.ok ? (SENSE.steps ? Math.round(100 * SENSE.sure / SENSE.steps) + '% sure' : 'ready') : 'OFF'} · RAM model off ${SENSE.devN ? (SENSE.dev / SENSE.devN).toFixed(1) : '-'}px · snap ${SENSE.snaps ? (SENSE.snapErr / SENSE.snaps).toFixed(1) : '-'}px`;
+  $('netInfo').textContent = `net: ${conns.size} conn · ${remotes.size} remote · ${gs} · overlay ${why} · host ${roster()[0] === me.id ? 'you' : (roster()[0] || '').slice(0, 6)} · cam ${cam.hits}✓ ${cam.miss}✗ ${cam.legacy}fb ${Math.round(cam.stepMs)}ms · scroll ${SENSE.ok ? (SENSE.steps ? Math.round(100 * SENSE.sure / SENSE.steps) + '% sure' : 'ready') : 'OFF'} · RAM model off ${SENSE.devN ? (SENSE.dev / SENSE.devN).toFixed(1) : '-'}px · snap ${SENSE.snaps ? (SENSE.snapErr / SENSE.snaps).toFixed(1) : '-'}px · saw ${(SENSE.tot / Math.max(1, cam.hits)).toFixed(1)}px/step · ${Math.round(1000 / SENSE.dtp)} pic/s`;
 }
 setInterval(renderPlayers, 500);
 
