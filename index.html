@@ -112,6 +112,23 @@ details.sub summary::-webkit-details-marker{display:none}
 .readout{margin-top:20px;opacity:.85}
 .modTag{display:inline-block;background:var(--red);color:#fff;font:8px var(--pix);padding:2px 5px;border-radius:3px;margin-left:6px;vertical-align:middle;letter-spacing:0;text-shadow:none}
 .warn{background:#3a1218;border:2px solid var(--red);color:#ffd0d4;padding:7px 9px;border-radius:6px;font-size:12px}
+/* ---- Discord button ---- */
+.discord{font:9px var(--pix);display:inline-flex;align-items:center;gap:9px;
+  background:#5865F2;color:#fff;text-decoration:none;letter-spacing:1px;
+  border:3px solid var(--ink);border-radius:6px;padding:6px 12px;
+  box-shadow:0 4px 0 #3c45a5,4px 6px 0 #000a;
+  text-shadow:2px 2px 0 #0005;transition:filter .1s;white-space:nowrap}
+.discord:hover{filter:brightness(1.1)}
+.discord:active{transform:translateY(3px);box-shadow:0 1px 0 #3c45a5,4px 3px 0 #000a}
+.discord:focus-visible{outline:0;box-shadow:0 4px 0 #3c45a5,0 0 0 3px var(--acc)}
+.discord svg{width:22px;height:18px;flex:none;image-rendering:pixelated;shape-rendering:crispEdges;filter:drop-shadow(2px 2px 0 #0005)}
+@media(max-width:560px){
+  .hud{width:100%;justify-content:space-between}
+}
+@media(max-width:360px){
+  .discord .lbl{display:none}
+  .discord{padding:6px 9px}
+}
 </style>
 </head>
 <body>
@@ -121,6 +138,13 @@ details.sub summary::-webkit-details-marker{display:none}
     <div class="hud">
       <div class="link" id="pubBadge" hidden><span id="pubText">Public World: 1/10</span></div>
       <div class="link"><span id="led"></span><span id="ledText">OFFLINE</span></div>
+      <a class="discord" href="https://discord.gg/VwSXGyqVa" target="_blank" rel="noopener" aria-label="Join our Discord server" title="Join our Discord server">
+        <svg viewBox="0 0 11 9" aria-hidden="true">
+          <path fill="currentColor" fill-rule="evenodd"
+            d="M1 0h9v1h1v5h-1v1H5v1H4v1H3V7H1V6H0V1h1zM2 3h1v1H2zM5 3h1v1H5zM8 3h1v1H8z"/>
+        </svg>
+        <span class="lbl">DISCORD</span>
+      </a>
     </div>
   </header>
 
